@@ -287,10 +287,10 @@ When this program runs on Termux, Git Bash, Windows Command Prompt, or the same 
 
 | TP family / ID | Suite | Status |
 |----------------|-------|--------|
-| **TP-CLI-01** | `tests/test_cli.sh` | have |
+| **TP-CLI-01** | `tests/test_cli_surface.sh` | have |
 
 **Map:** `reviews/test-plan.md`.
 
-**Last Updated**: 2026-09-06  
+**Last Updated**: 2026-11-27  
 **Owner**: gitlab-nginx project maintainers  
 **Alignment**: Registry `docs/requirements/index.md`; CIAO Principles 1, 2, 3, 6, 7, 8, 4, 20 (v2.10.2) (https://github.com/cloudgen/ciao); CIAO-Lite (https://github.com/cloudgen/ciao-lite).

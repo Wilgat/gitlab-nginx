@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-11-27
+
+### Added
+- **Numbered menu** on a terminal: front rows 1 client-side, 2 server-side, 6 self-management (61–67), 7 language (71–83), 9 Exit. `menu` and `main` open the same tree. Off a terminal, `--quiet`, and `--json` with no command stay install-ensure.
+- **Thirteen menu languages** saved at `~/.local/gitlab-nginx/language` (mode 0600). `GITLAB_NGINX_LANG` overrides the file for one run.
+- **`self-install`:** copy the running script onto PATH when `$0` is a readable file (no download); otherwise the existing download install. Already installed without `--force` is a success no-op. Menu row 61 remains `install`.
+- **`util_uname`:** the only product read of a `uname` result. Test-purpose `--uname-s WORD` and `--uname-a WORD` inject that line. `about` JSON adds `host_kernel` and `host_uname`.
+- Tests are one subject per `run_test_*` (`cli-surface`, `cli-storage`, `cli-menu`, `uname`, `lifecycle`, `domain-read`, `domain-root`, `self-install`).
+- **`requirement-shell-cli-default-interaction`** owns the menu table and the language catalog.
+
+### Changed
+- Empty argv on a terminal opens the menu. `curl | sh` is unchanged.
+- Help lists `menu`, `main`, `self-install`, and a Test-purpose heading. Category words are not argv commands.
+
 ## [2.5.4] - 2026-09-27
 
 ### Changed

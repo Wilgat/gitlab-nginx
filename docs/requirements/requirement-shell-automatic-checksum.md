@@ -260,7 +260,7 @@ When this program runs on Termux, Git Bash, Windows Command Prompt, or the same 
 |----------------|-------|--------|
 | **TP-LC-06** | `tests/test_install_lifecycle.sh` | have |
 | **TP-LC-08** | `tests/test_install_lifecycle.sh` | have |
-| **TP-CLI-03** | `tests/test_cli.sh` | have |
+| **TP-CLI-03** | `tests/test_cli_surface.sh` | have |
 
 **Map:** `reviews/test-plan.md`.
 

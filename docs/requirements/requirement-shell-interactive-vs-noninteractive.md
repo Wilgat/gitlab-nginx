@@ -1,5 +1,5 @@
 **file**: docs/requirements/requirement-shell-interactive-vs-noninteractive.md  
-**Status**: Active (Version 1.0.0)  
+**Status**: Active (Version 1.1.0)  
 **Philosophy**: CIAO / CIAO-Lite (Caution • Intentional • Anti-fragile • Over-engineered)
 
 ## 1. Purpose
@@ -227,7 +227,7 @@ Mode-related work for gitlab-nginx is **not done** if any of the following fail:
 
 1. No code path blocks on `read` under `--json`, `--quiet`, or non-TTY (except documented `INTERACTIVE=1` value prompt).  
 2. Destructive uninstall without `--force` does not silently proceed in non-interactive mode.  
-3. Zero-arg install-ensure supports automation (`curl | sh` / quiet/json): not-installed installs; already-installed (local or global) success no-op without help (`requirement-shell-cli-zero-arguments.md`).  
+3. Zero-arg install-ensure supports automation (`curl | sh` / quiet/json): not-installed installs; already-installed (local or global) success no-op without help (`requirement-shell-cli-zero-arguments.md`). On a terminal, with quiet and JSON off, empty argv opens the numbered menu and **MUST NOT** block when there is no terminal (`requirement-shell-cli-default-interaction`).
 4. All confirms go through `prompt_yes_no`.  
 5. Colors only when TTY and not quiet/json.  
 6. JSON/human contracts remain aligned with `requirement-shell-output-requirements.md`.  
@@ -259,12 +259,13 @@ When this program runs on Termux, Git Bash, Windows Command Prompt, or the same 
 
 | TP family / ID | Suite | Status |
 |----------------|-------|--------|
-| **TP-CLI-07** | `tests/test_cli.sh` | have |
-| **TP-CLI-09** | `tests/test_cli.sh` | have |
-| **TP-GLN-08** | `tests/test_domain.sh` | have |
+| **TP-CLI-07** | `tests/test_cli_surface.sh` | have |
+| **TP-CLI-09** | `tests/test_cli_surface.sh` | have |
+| **TP-CLI-20** | `tests/test_cli_menu.sh` | have |
+| **TP-GLN-08** | `tests/test_domain_root.sh` | have |
 
 **Map:** `reviews/test-plan.md`.
 
-**Last Updated**: 2026-09-06  
+**Last Updated**: 2026-11-27  
 **Owner**: gitlab-nginx project maintainers  
 **Alignment**: Registry `docs/requirements/index.md`; CIAO Principles 1, 2, 3, 16, 4, 20 (v2.10.2) (https://github.com/cloudgen/ciao); CIAO-Lite (https://github.com/cloudgen/ciao-lite).

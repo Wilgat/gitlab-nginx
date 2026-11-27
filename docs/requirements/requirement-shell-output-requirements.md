@@ -1,5 +1,5 @@
 **file**: docs/requirements/requirement-shell-output-requirements.md  
-**Status**: Active (Version 1.0.0)  
+**Status**: Active (Version 1.1.0)  
 **Philosophy**: CIAO / CIAO-Lite (Caution • Intentional • Anti-fragile • Over-engineered)
 
 ## 1. Purpose
@@ -157,6 +157,7 @@ Align with SSOT-of-stdout and SSOT-of-stderr terms:
 | `out_success` / `out_info` / `out_warn` / `out_error` | Level wrappers |
 | `out_die` | `out_json_error` then `out_error` then `exit 1` |
 | `out_plain` / `out_msg_n` | Plain / prompt fragment |
+| `out_menu_choice` | Numbered row. Explain present → `out_text` level `menu_choice` (`n. short: explain`; TTY explain is SGR 3;37). Empty explain → `out_plain` `n. label` |
 | `out_empty_line` / `out_double_line` | Separators |
 | `out_json` | Structured success/status when `JSON=1` |
 | `out_json_error` | Structured error object (`type` + `message` + `code`) |
@@ -170,6 +171,7 @@ Align with SSOT-of-stdout and SSOT-of-stderr terms:
 | `out_info` | stdout | `[INFO]` |
 | `out_success` | stdout | `[OK]` |
 | `plain` / `plain_n` | stdout | (none) |
+| `menu_choice` | stdout | (none); TTY explain uses italic light gray |
 
 #### JSON object shape (this project)
 
@@ -276,12 +278,13 @@ Output-related work for gitlab-nginx is **not done** if any of the following fai
 
 | TP family / ID | Suite | Status |
 |----------------|-------|--------|
-| **TP-CLI-02** | `tests/test_cli.sh` | have |
-| **TP-CLI-04** | `tests/test_cli.sh` | have |
-| **TP-CLI-07** | `tests/test_cli.sh` | have |
+| **TP-CLI-02** | `tests/test_cli_surface.sh` | have |
+| **TP-CLI-04** | `tests/test_cli_storage.sh` | have |
+| **TP-CLI-07** | `tests/test_cli_surface.sh` | have |
+| **TP-CLI-13** | `tests/test_cli_menu.sh` | have (identity + rows) |
 
 **Map:** `reviews/test-plan.md`.
 
-**Last Updated**: 2026-09-06  
+**Last Updated**: 2026-11-27  
 **Owner**: gitlab-nginx project maintainers  
 **Alignment**: Registry `docs/requirements/index.md`; CIAO Principles 1, 2, 3, 5, 14, 4, 20 (v2.10.2) (https://github.com/cloudgen/ciao); CIAO-Lite (https://github.com/cloudgen/ciao-lite).

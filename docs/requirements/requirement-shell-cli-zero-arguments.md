@@ -1,17 +1,18 @@
 **file**: docs/requirements/requirement-shell-cli-zero-arguments.md  
-**Status**: Active (Version 1.1.0)  
+**Status**: Active (Version 1.2.0)  
 **Philosophy**: CIAO / CIAO-Lite (Caution • Intentional • Anti-fragile • Over-engineered)
 
 ## 1. Purpose
 
-This requirement is the **project Single Source of Truth** for **zero-argument (empty argv) dispatcher behavior** of the gitlab-nginx POSIX `/bin/sh` Type 0 CLI.
+This requirement is the **project Single Source of Truth** for **zero-argument (empty argv) dispatcher behavior** of the gitlab-nginx POSIX `/bin/sh` Type 0 CLI. Empty argv means **no command token** after flag and overlay parse. `--uname-s WORD` and `--uname-a WORD` are overlays, not commands.
 
 ### 1.0 Product type (template dual-model)
 
 | Field | Value for gitlab-nginx |
 |-------|------------------------|
-| **Empty-argv type** | **Type O — Online-install** (not Type N) |
-| **Rationale** | Product advertises `curl … \| sh` one-liner install; empty argv is install-ensure, not help |
+| **Empty-argv type** | **Type O — Online-install** off a terminal, and under `--json` or `--quiet` (not Type N) |
+| **Terminal, quiet off, JSON off** | Numbered menu (`requirement-shell-cli-default-interaction`) |
+| **Rationale** | Product advertises `curl … \| sh` one-liner install. A pipe has no terminal, so empty argv stays install-ensure, not help and not a menu |
 
 Type N (non-online-install → empty argv = help) does **not** apply to this product.
 
@@ -38,7 +39,7 @@ Empty argv means **install-ensure** for three detect cases:
 
 | Box | Meaning | Example |
 |-----|---------|---------|
-| You / this login | Pipe or empty argv means “put the program on my PATH” | `curl … \| sh` |
+| You / this login | A pipe puts the program on PATH. A terminal with no command opens the menu | `curl … \| sh` |
 | The other role | Root empty argv installs globally | `sudo curl … \| sudo sh` |
 | Not this file | `sudo gitlab-nginx run` (GitLab host setup) | domain requirement |
 
@@ -64,9 +65,9 @@ Empty argv means **install-ensure** for three detect cases:
 
 | Term | Definition for gitlab-nginx |
 |------|----------------------------|
-| **Type O** | Online-install empty-argv product type: empty argv = install-ensure (this product). |
+| **Type O** | Online-install empty-argv product type: off-terminal empty argv = install-ensure (this product). |
 | **Type N** | Non-online-install empty-argv type: empty argv = help — **out of scope** for gitlab-nginx. |
-| **Empty argv / zero-arg** | `$# -eq 0` at entry to `app_main` (no command tokens; classic `curl \| sh` with no trailing args). |
+| **Empty argv / zero-arg** | No command token after flag and overlay parse (classic `curl \| sh` with no trailing args, and also `--json` or `--uname-s WORD` alone). |
 | **Install-ensure** | Converge to “managed `gitlab-nginx` binary present”; either perform install or success no-op. |
 | **Not installed** | `inst_is_installed` returns false (`inst_get_version` → `not installed`). |
 | **Installed (local)** | Executable at `${USER_BIN}/gitlab-nginx` (default `USER_BIN=${HOME}/.local/bin`) observed by install-detect SSOT. |
@@ -75,12 +76,17 @@ Empty argv means **install-ensure** for three detect cases:
 
 ### 2.2 Single meaning of empty argv
 
-1. When **argv is empty**, `app_main` **MUST** run **install-ensure** — **MUST NOT** route to `app_help` / default `COMMAND=help`.  
-2. Explicit `gitlab-nginx help` remains the only full-usage path for help text.  
-3. Bootstrap **MUST** always call `app_main "$@"` so pipe one-liners reach this contract (no `${0##*/}` product-name gate).  
-4. Empty argv **MUST NOT** require the user to pass `install` or `install --force` merely because a previous ensure already succeeded.
+1. When **there is no command token**, `app_main` **MUST** call `app_dispatch_empty`. It **MUST NOT** route to `app_help` / default `COMMAND=help`.  
+2. If `JSON=1` or `QUIET=1`, that path **MUST** run `inst_perform_install` and exit. **MUST NOT** open the menu. **MUST NOT** print JSON help.  
+3. Else if `TTY=1`, that path **MUST** open the numbered menu and return 0 (`requirement-shell-cli-default-interaction`). It **MUST NOT** install GitLab.  
+4. Else (no terminal) it **MUST** run install-ensure: already installed → `inst_perform_install` success no-op; not installed → `inst_maybe_install`.  
+5. Explicit `gitlab-nginx help` remains the only full-usage path for help text.  
+6. Bootstrap **MUST** always call `app_main "$@"` so pipe one-liners reach this contract (no `${0##*/}` product-name gate).  
+7. Off-terminal empty argv **MUST NOT** require the user to pass `install` or `install --force` merely because a previous ensure already succeeded.
 
 ### 2.3 Normative case matrix
+
+This matrix is the **off-terminal** contract, and the contract when `JSON=1` or `QUIET=1`. A terminal with both of those flags off does not enter this matrix; it opens the menu.
 
 | Case | Detect condition (project) | Empty argv, `FORCE_REINSTALL=0` | Empty argv / install with force |
 |------|----------------------------|--------------------------------|---------------------------------|
@@ -134,10 +140,10 @@ Empty argv means **install-ensure** for three detect cases:
 
 | Item | Value for gitlab-nginx |
 |------|------------------------|
-| **Empty-argv type** | **Type O — Online-install** (install-ensure; not Type N help-default) |
+| **Empty-argv type** | **Type O — Online-install** off a terminal and under quiet/json (install-ensure; not Type N help-default). Terminal with quiet and JSON off → menu |
 | **Product / binary** | `gitlab-nginx` (`APP_NAME`) |
 | **Ship unit** | Repo root `./gitlab-nginx` |
-| **Dispatcher** | `app_main` — empty-argv block **before** flag/command parse default help |
+| **Dispatcher** | `app_main` sets `COMMAND=""`; no command token → `app_dispatch_empty` |
 | **Install ensure** | `inst_perform_install` (quiet/json and already-installed no-op) |
 | **Friendly first install** | `inst_maybe_install` (TTY confirm / non-TTY auto) when not installed and not quiet/json |
 | **Detect SSOT** | `inst_is_installed` ← `inst_get_version` |
@@ -146,24 +152,22 @@ Empty argv means **install-ensure** for three detect cases:
 | **Force wiring** | `--force` → `FORCE=1` and `FORCE_REINSTALL=1` in `app_main` |
 | **Output SSOT** | `out_success` / `out_info` / `out_json` / errors via `out_*` |
 | **Channel** | `SCRIPT_URL` (compose from `REPO_USER` / `REPO_NAME` / `APP_NAME`) for download path inside install |
-| **Tests** | `tests/test_cli.sh` (Case A failure when not installed); `tests/test_install_lifecycle.sh` (Case B local + Case C global already-installed → not help) |
+| **Tests** | `tests/test_cli_surface.sh` (Case A failure when not installed); `tests/test_install_lifecycle.sh` (Case B local + Case C global already-installed → not help); `tests/test_domain_read.sh` (off-terminal empty argv is not the menu); `tests/test_cli_menu.sh` (terminal empty argv is the front board) |
 
 #### Dispatcher algorithm (normative sketch)
 
 ```text
-app_main:
-  if [ $# -eq 0 ]; then
-    if JSON or QUIET:
-      inst_perform_install; exit $?
-    elif inst_is_installed:
-      inst_perform_install   # Case B/C success no-op
-      exit $?
-    else
-      inst_maybe_install     # Case A
-      exit $?
-    fi
-  fi
-  # else parse flags/commands; default COMMAND=help only when argv non-empty and command is help/absent token rules
+app_dispatch_empty:   # no command token (overlays and flags already consumed)
+  if JSON or QUIET:
+    inst_perform_install; exit $?
+  elif TTY:
+    app_cmd_menu; return 0
+  elif inst_is_installed:
+    inst_perform_install   # Case B/C success no-op
+    exit $?
+  else
+    inst_maybe_install     # Case A
+    exit $?
 ```
 
 #### Message contract (already installed, human)
@@ -198,7 +202,7 @@ app_main:
 
 **Future AI assistants, Grok, or maintainers MUST NOT**:
 
-1. Route empty argv to `app_help` when Case B or C applies (or when Case A should install).  
+1. Route empty argv to `app_help` when Case B or C applies (or when Case A should install), or route a pipe / `--json` / `--quiet` empty argv to the menu.
 2. Require `--force` for a healthy already-installed empty-argv re-run (local or global).  
 3. Handle only Case A and leave B/C as accidental help fallthrough.  
 4. Break dual-path detect so local or global installs are misclassified.  
@@ -206,7 +210,8 @@ app_main:
 6. Exit 0 with no install and no already-installed acknowledgment when detect says installed.  
 7. Reintroduce a basename-only gate that skips `app_main` under `curl \| sh`.  
 8. Bypass `out_*` for empty-argv user messages.  
-9. Contradict this file in peer requirements by documenting “already installed → help” as normative empty-argv behavior.
+9. Contradict this file in peer requirements by documenting “already installed → help” or “pipe → menu” as normative empty-argv behavior.  
+10. Treat `--json` with no command as JSON help.
 
 **Violating this rule is a critical zero-arg / online-install regression.**
 
@@ -216,7 +221,7 @@ app_main:
 
 This requirement is satisfied when all of the following hold:
 
-1. Empty argv + not installed → Case A install path (TTY may confirm; non-TTY / quiet / json auto).  
+1. Empty argv + not installed + no terminal → Case A install path (quiet / json auto; non-TTY auto). A terminal with quiet and JSON off opens the menu instead of Case A.
 2. Empty argv + local install present + force off → already-installed success; not help; no re-download.  
 3. Empty argv + global install present + force off → already-installed success; not help; no re-download.  
 4. Empty argv + install failure → non-zero exit.  
@@ -238,7 +243,8 @@ This requirement is satisfied when all of the following hold:
 | `docs/requirements/requirement-shell-output-requirements.md` | out_* / JSON purity |
 | `docs/requirements/requirement-shell-automatic-checksum.md` | Integrity on install download path |
 | Repo root `./gitlab-nginx` | Implementation (`app_main`, `inst_*`) |
-| `tests/test_cli.sh`, `tests/test_install_lifecycle.sh` | Regression coverage |
+| `tests/test_cli_surface.sh`, `tests/test_install_lifecycle.sh`, `tests/test_domain_read.sh`, `tests/test_cli_menu.sh` | Regression coverage |
+| `docs/requirements/requirement-shell-cli-default-interaction.md` | Terminal empty-argv board |
 
 ---
 
@@ -248,6 +254,7 @@ This requirement is satisfied when all of the following hold:
 |------|--------|----------------|
 | 2026-07-14 | Initial Active v1.0.0: empty argv = install-ensure for not-installed / local / global; forbid help fallthrough | Grok (owner request) |
 | 2026-07-14 | v1.1.0: Classify product as Type O (online-install) under dual-type empty-argv template model | Grok |
+| 2026-11-27 | v1.2.0: Terminal empty argv (quiet and JSON off) opens the numbered menu. Pipe, quiet, and JSON stay Type O. Overlays are not commands | gitlab-nginx maintainers |
 
 ---
 
@@ -255,19 +262,21 @@ This requirement is satisfied when all of the following hold:
 
 When this program runs on Termux, Git Bash, Windows Command Prompt, or the same class: **admin privilege** and **dedicated system user privilege** are unused. Do not wrap `sudo`, do not wrap Linux `apt`/`dnf`, do not create dedicated system users, and do not recommend `sudo curl | sh`. Git Bash and Windows cmd must not invoke Termux `pkg`.
 
-**This requirement:** empty argv still means install-ensure **for this login** (user-local path). It must not escalate or start GitLab host setup.
+**This requirement:** off a terminal, empty argv still means install-ensure **for this login** (user-local path). On a terminal it opens the menu. It must not escalate or start GitLab host setup.
 
 ## Design-time verification
 
 | TP family / ID | Suite | Status |
 |----------------|-------|--------|
-| **TP-CLI-08** | `tests/test_cli.sh` | have |
+| **TP-CLI-08** | `tests/test_cli_surface.sh` | have |
 | **TP-LC-03** | `tests/test_install_lifecycle.sh` | have |
-| **TP-GLN-04** | `tests/test_domain.sh` | have |
+| **TP-GLN-04** | `tests/test_domain_read.sh` | have |
+| **TP-CLI-13** | `tests/test_cli_menu.sh` | have |
+| **TP-UNAME-01, 04** | `tests/test_uname.sh` | have (overlay-only is empty argv) |
 
 **Map:** `reviews/test-plan.md`.
 
-**Last Updated**: 2026-09-06  
+**Last Updated**: 2026-11-27  
 **Owner**: gitlab-nginx project maintainers  
 **Alignment**: Registry `docs/requirements/index.md`; CIAO Principles 1, 2, 3, 6, 16, 4, 20 (v2.10.2) (https://github.com/cloudgen/ciao); CIAO-Lite (https://github.com/cloudgen/ciao-lite).
 

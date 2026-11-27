@@ -146,10 +146,25 @@ ci_isolated_env() {
 
 ci_cleanup_env() {
     if [ -n "${CI_HOME:-}" ] && [ -d "${CI_HOME}" ]; then
-        rm -rf "${CI_HOME}"
+        _gone="${CI_HOME}"
         CI_HOME=
         CI_USER_BIN=
         CI_GLOBAL_BIN=
+        # The fixture was exported as HOME. A home-guard refuses to remove
+        # the login home, so point HOME back at the real account first.
+        if [ "${HOME:-}" = "${_gone}" ]; then
+            unset HOME
+            if command -v getent >/dev/null 2>&1; then
+                HOME=$(getent passwd "$(id -un 2>/dev/null || echo "")" 2>/dev/null | cut -d: -f6)
+            fi
+            if [ -n "${HOME:-}" ] && [ -d "${HOME}" ]; then
+                export HOME
+            else
+                unset HOME
+            fi
+        fi
+        rm -rf "${_gone}"
+        unset _gone
     fi
     unset GLOBAL_BIN 2>/dev/null || true
 }
@@ -157,8 +172,63 @@ ci_cleanup_env() {
 # Run product under isolated env; args are script argv after script path.
 # Usage: ci_run [env assignments already exported] -- args...
 # Actually simpler: just invoke "$SCRIPT" with exported vars.
+ci_strip_ansi() {
+    _esc=$(printf '\033')
+    printf '%s' "$1" | sed "s/${_esc}\\[[0-9;]*m//g"
+}
+
 ci_run() {
     sh "${SCRIPT}" "$@"
+}
+
+# Run the ship unit on a PTY (stdin and stdout are terminals). Writes PTY_IN
+# (default "9") after a short pause, then returns combined output.
+# Requires python3. Example: _out=$(PTY_IN=9 ci_pty_run menu)
+ci_pty_run() {
+    PTY_IN="${PTY_IN:-9}" python3 - "${SCRIPT}" "$@" <<'PY'
+import os, pty, select, signal, sys, time
+script = sys.argv[1]
+cmd = sys.argv[2:]
+raw = os.environ.get("PTY_IN", "9")
+if not raw.endswith("\n"):
+    raw += "\n"
+payload = raw.encode()
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv("/bin/sh", ["sh", script] + cmd)
+time.sleep(0.2)
+try:
+    os.write(fd, payload)
+except OSError:
+    pass
+out = bytearray()
+end = time.time() + 6
+while time.time() < end:
+    r, _, _ = select.select([fd], [], [], 0.2)
+    if fd in r:
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+    wpid, _st = os.waitpid(pid, os.WNOHANG)
+    if wpid:
+        break
+else:
+    try:
+        os.kill(pid, signal.SIGTERM)
+        time.sleep(0.2)
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+try:
+    os.waitpid(pid, 0)
+except ChildProcessError:
+    pass
+sys.stdout.buffer.write(out.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
+PY
 }
 
 # Capture stdout/stderr/exit of a command into files + vars.

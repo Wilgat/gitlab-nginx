@@ -98,10 +98,10 @@ When this program runs on Termux, Git Bash, Windows Command Prompt, or the same 
 
 | TP family / ID | Suite | Status |
 |----------------|-------|--------|
-| **TP-GLN-07** | `tests/test_domain.sh` | have |
-| **TP-GLN-08** | `tests/test_domain.sh` | have |
-| **TP-GLN-12** | `tests/test_domain.sh` | have |
-| **TP-GLN-13** | `tests/test_domain.sh` | have |
+| **TP-GLN-07** | `tests/test_domain_root.sh` | have |
+| **TP-GLN-08** | `tests/test_domain_root.sh` | have |
+| **TP-GLN-12** | `tests/test_domain_root.sh` | have |
+| **TP-GLN-13** | `tests/test_domain_root.sh` | have |
 
 **Map:** `reviews/test-plan.md`.
 

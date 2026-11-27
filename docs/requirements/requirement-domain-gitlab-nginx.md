@@ -158,7 +158,7 @@ CLI lifecycle fields (version, install path, channel, cache folder, persistence 
 | ID | Criterion |
 |----|-----------|
 | AC-D1 | `gitlab-nginx version` / `help` / `about` work under Type 0 + domain |
-| AC-D2 | Empty argv does **not** start full host setup (install-ensure only) |
+| AC-D2 | Empty argv does **not** start full host setup. Off a terminal it is install-ensure. On a terminal it opens the numbered menu (`requirement-shell-cli-default-interaction`) |
 | AC-D3 | `domains` / `email` read persistence without requiring full reinstall |
 | AC-D4 | `run` is the documented path for full interactive setup |
 | AC-D5 | Bootstrap **selfmanaged** ship unit is never overwritten by this product |
@@ -181,12 +181,12 @@ When this program runs on Termux, Git Bash, Windows Command Prompt, or the same 
 
 | TP family / ID | Suite | Status |
 |----------------|-------|--------|
-| **TP-GLN-01…08** | `tests/test_domain.sh` | have |
-| **TP-GLN-11…13** | `tests/test_domain.sh` | have |
+| **TP-GLN-01…06, 11** | `tests/test_domain_read.sh` | have |
+| **TP-GLN-07, 08, 12, 13** | `tests/test_domain_root.sh` | have |
 | **TP-GLN-09…10** | host-mutating | optional |
 
 **Map:** `reviews/test-plan.md`.
 
-**Last Updated**: 2026-09-06  
+**Last Updated**: 2026-11-27  
 **Owner**: gitlab-nginx project maintainers  
 **Alignment**: Registry `docs/requirements/index.md`; CIAO (https://github.com/cloudgen/ciao); CIAO-Lite (https://github.com/cloudgen/ciao-lite).

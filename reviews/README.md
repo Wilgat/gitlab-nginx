@@ -6,4 +6,4 @@
 | Requirement ↔ test matrix | `requirement-test-matrix.md` | RQ-* → TP families |
 | Suite | `../tests/run.sh` | Automated CLI + domain surface |
 
-**Latest baseline:** 2026-09-27 · **PASS=185 FAIL=0 SKIP=0** · ship unit **2.5.4** (per-login per-process cache folder; host-mutating TP-GLN still optional)
+**Latest baseline:** 2026-11-27 · **PASS=300 FAIL=0 SKIP=0** · ship unit **2.6.0** (numbered menu, `util_uname`, `self-install`, per-login per-process cache; host-mutating TP-GLN still optional)

@@ -1,5 +1,5 @@
 **file**: docs/requirements/requirement-shell-cli-storage.md  
-**Status**: Active (Version 1.2.0 – per-login per-process cache folder **and** persistence storage)  
+**Status**: Active (Version 1.2.0 – per-login per-process cache folder **and** persistence storage; menu language file in persistence)  
 **Area**: shell  
 **Key**: `requirement-shell-cli-storage`  
 **Philosophy**: CIAO **v2.10.2** / CIAO-Lite (Caution • Intentional • Anti-fragile • Over-engineered / Over-protect)
@@ -133,13 +133,15 @@ Walk this host’s chain in order. First directory that can be created **and** i
 2. Helper **`util_persistent_storage_dir`** **MUST** print that path. **`util_resolve_persistent_storage`** **MUST** `mkdir -p` it, confirm it is writable, then print it (fail closed).  
 3. Resolve **MUST** refuse if the computed path is `${HOME}/.local/bin` (install bin, not persistence).  
 4. Persistence resolve is a **data return** on stdout (`$(util_resolve_persistent_storage)`).  
-5. **MUST NOT** store scratch/temps in persistence when a cache root is available.
+5. **MUST NOT** store scratch/temps in persistence when a cache root is available.  
+6. The menu language file is `${PERSISTENT_STORAGE_DIR}/language`, mode **0600**. Codes and menu text are owned by `requirement-shell-cli-default-interaction`. This file owns the path and the mode.  
+7. The cache host class **MUST NOT** follow `--uname-s`. It uses `GITLAB_NGINX_CACHE_HOST` when that variable is `linux`, `gitbash`, or `mac`, else a bare `util_uname` (the real operating-system name). The language file does not change the cache chain.
 
 ### 2.6 Wire and diagnostics
 
 | Surface | Requirement |
 |---------|-------------|
-| `app_main` | Resolve once early: `EFFECTIVE_STORAGE_DIR=$(util_resolve_storage)`; `STORAGE_DIR=$(util_fallback_cache_dir)` (1st fallback shape, not an env override of the chain); `PERSISTENT_STORAGE_DIR=$(util_resolve_persistent_storage)`; export `EFFECTIVE_STORAGE_DIR`, `STORAGE_DIR`, `PERSISTENT_STORAGE_DIR`, and **`TMPDIR=${EFFECTIVE_STORAGE_DIR}`** |
+| `app_main` | Apply test-purpose overlays, then resolve once: `EFFECTIVE_STORAGE_DIR=$(util_resolve_storage)`; `STORAGE_DIR=$(util_fallback_cache_dir)` (1st fallback shape, not an env override of the chain); `PERSISTENT_STORAGE_DIR=$(util_resolve_persistent_storage)`; export `EFFECTIVE_STORAGE_DIR`, `STORAGE_DIR`, `PERSISTENT_STORAGE_DIR`, and **`TMPDIR=${EFFECTIVE_STORAGE_DIR}`** |
 | `app_about` human | **MUST** print **`Cache folder used:`** then the live directory; **`Cache folder (preferred):`** then this host’s preferred path; **`Cache folder (1st fallback):`** then the 1st fallback; **`Cache folder (2nd fallback):`** only when this host has a 2nd fallback; **`Persistence storage:`** then `${HOME}/.local/${APP_NAME}`. **MUST NOT** label cache lines **Storage (effective)** or **Storage (fallback)**. **MUST NOT** warn or error when the used directory is a fallback |
 | `app_about` JSON | **MUST** include `cache_used`, `cache_preferred`, `cache_fallback` (1st), `cache_fallback_2` (2nd, empty string when the host has none), `persistence_storage`, and the live chosen cache root as `effective_storage` (same value as `cache_used`; `storage_dir` = 1st fallback). **MUST NOT** include `CHECKSUM` |
 
@@ -170,7 +172,8 @@ Git Bash omits the 2nd fallback line. Mac prints preferred under `/tmp/cache/`, 
 | **Scratch files** | `util_mktemp` (install staging and companion digest temps). Leaf names use `mktemp` `XXXXXX`, not `$$` |
 | **Call sites** | `app_main` (cache + persistence resolve, `TMPDIR` from cache); `app_about` (human + JSON) |
 | **Not used for** | Domain Let's Encrypt files; CLI binary placement (`USER_BIN` / `GLOBAL_BIN`) |
-| **Tests** | `tests/test_cli.sh` — **TP-CLI-04** about labels and JSON fields; **TP-CLI-05** host chains, silent skip, mode 0700, persistence |
+| **Language file** | `${HOME}/.local/gitlab-nginx/language` (mode 0600) |
+| **Tests** | `tests/test_cli_storage.sh` — **TP-CLI-04** about labels and JSON fields; **TP-CLI-05** host chains, silent skip, mode 0700, persistence. Language file mode is **TP-CLI-21** in `tests/test_cli_menu.sh` |
 
 ### 2.8 Why This Requirement Exists (CIAO)
 
@@ -226,8 +229,9 @@ Storage work for gitlab-nginx is **not done** if any of the following fail:
 6. `app_about` human shows Cache folder used, preferred, 1st fallback, 2nd fallback when present, and Persistence storage. JSON includes `cache_used`, `cache_preferred`, `cache_fallback`, `cache_fallback_2`, `persistence_storage`, `effective_storage`. **Omit** `CHECKSUM`.  
 7. Skipping a cache tier prints no warning and no error. Git Bash has no 2nd fallback. Mac 2nd fallback is `${HOME}/cache/cache-${APP_NAME}-$$`.  
 8. User-visible storage failures use Output SSOT (`out_die` / structured error), and only when every tier failed.  
-9. Tests cover the about fields and the host chains (`tests/test_cli.sh`, **TP-CLI-04** / **TP-CLI-05**).  
-10. Implementation changes cite this requirement key `requirement-shell-cli-storage`.
+9. Tests cover the about fields and the host chains (`tests/test_cli_storage.sh`, **TP-CLI-04** / **TP-CLI-05**).  
+10. The language file is mode 0600 under persistence. The cache chain does not follow `--uname-s`.  
+11. Implementation changes cite this requirement key `requirement-shell-cli-storage`.
 
 ---
 
@@ -241,15 +245,17 @@ Storage work for gitlab-nginx is **not done** if any of the following fail:
 | `docs/requirements/requirement-shell-self-management.md` | about lifecycle |
 | `docs/requirements/requirement-domain-gitlab-nginx.md` | Domain host persistence (`/etc/letsencrypt/*`) — not this folder |
 | `./gitlab-nginx` | Implementation under test |
-| `tests/test_cli.sh` | Cache + persistence diagnostics tests |
+| `tests/test_cli_storage.sh` | Cache + persistence diagnostics tests |
 | `reviews/test-plan.md` | TP-CLI-04 / TP-CLI-05 |
 
 ## Design-time verification
 
 | TP family / ID | Suite | Status |
 |----------------|-------|--------|
-| **TP-CLI-04** | `tests/test_cli.sh` | **have** — about JSON `cache_used` / `cache_preferred` / `cache_fallback` / `cache_fallback_2` / `persistence_storage`; human Cache folder used, preferred, 1st fallback, 2nd fallback, Persistence storage |
-| **TP-CLI-05** | `tests/test_cli.sh` | **have** — Linux preferred `/dev/shm/cache/cache-${APP_NAME}-${login}-$$`; 1st `/tmp/cache/...`; 2nd `${HOME}/.cache/cache-${APP_NAME}-$$`; Git Bash and Mac chains; silent skip of preferred; leaf mode 0700; persistence `${HOME}/.local/${APP_NAME}`; live dir exists; not `/dev/shm/${APP_NAME}-${login}` |
+| **TP-CLI-04** | `tests/test_cli_storage.sh` | **have** — about JSON `cache_used` / `cache_preferred` / `cache_fallback` / `cache_fallback_2` / `persistence_storage`; human Cache folder used, preferred, 1st fallback, 2nd fallback, Persistence storage |
+| **TP-CLI-05** | `tests/test_cli_storage.sh` | **have** — Linux preferred `/dev/shm/cache/cache-${APP_NAME}-${login}-$$`; 1st `/tmp/cache/...`; 2nd `${HOME}/.cache/cache-${APP_NAME}-$$`; Git Bash and Mac chains; silent skip of preferred; leaf mode 0700; persistence `${HOME}/.local/${APP_NAME}`; live dir exists; not `/dev/shm/${APP_NAME}-${login}` |
+
+| **TP-CLI-21** | `tests/test_cli_menu.sh` | **have** — language file mode 0600 under persistence |
 
 **Map:** `reviews/test-plan.md`.
 
@@ -260,9 +266,10 @@ Storage work for gitlab-nginx is **not done** if any of the following fail:
 | 2026-07-16 | Active | Create-before-return cache resolver; `TMPDIR` from cache |
 | 2026-08-30 | Active 1.1.0 | Storage = cache folder **and** persistence `${HOME}/.local/${APP_NAME}`; about Cache folder labels |
 | 2026-09-27 | Active 1.2.0 | Per-login per-process cache leaves. Linux shm → tmp → `${HOME}/.cache`. Git Bash tmp → AppData Local Temp. Mac tmp → Library/Caches → `${HOME}/cache`. Silent tier miss. `about` prints used / preferred / 1st / 2nd. Label **Persistence storage** |
+| 2026-11-27 | Active 1.2.0 | Menu language file `${HOME}/.local/${APP_NAME}/language` mode 0600. Cache host class does not follow `--uname-s`. Suite file is `tests/test_cli_storage.sh` |
 
 ---
 
-**Last Updated**: 2026-09-27  
+**Last Updated**: 2026-11-27  
 **Owner**: gitlab-nginx project maintainers  
 **Alignment**: Registry `docs/requirements/index.md`; CIAO Principles 1, 2, 3, 11, 17, 19 (v2.10.2) (https://github.com/cloudgen/ciao); CIAO-Lite (https://github.com/cloudgen/ciao-lite).

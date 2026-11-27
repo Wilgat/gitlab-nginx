@@ -102,13 +102,13 @@ This file is **class law + residual SSOT**, not a second copy of Type 0 lifecycl
 | **Cross-compile in scope?** | no |
 | **Primary project/package tool** | **none** — no `package.json` / `pyproject` / language module system; ship unit is the source |
 | **Lockfile policy** | not used |
-| **Test runner** | `tests/run.sh` + `tests/test_cli.sh` + `tests/test_install_lifecycle.sh` (POSIX shell) |
+| **Test runner** | `tests/run.sh` (one subject per `run_test_*`) + `tests/test_install_lifecycle.sh` and the other subject files (POSIX shell) |
 | **Linter/formatter** | none as project law (shellcheck optional for maintainers, not required gate) |
 | **Primary runtime / OS family** | POSIX Linux (and compatible UNIX where `/bin/sh` + coreutils/`sha256sum`/`mktemp` exist) |
 | **Architectures supported** | any arch with a POSIX sh and the external tools the script invokes (no arch-specific binary) |
 | **Git surface** | used for product publish (`github.com/Wilgat/gitlab-nginx`) |
 | **Ship unit / install** | yes — repo root `./gitlab-nginx` + companion `gitlab-nginx.sha256`; Type 0 online install (peer shell REQs) |
-| **Product version SSOT** | `VERSION="…"` hard-assign in `./gitlab-nginx` (currently `2.5.4`) |
+| **Product version SSOT** | `VERSION="…"` hard-assign in `./gitlab-nginx` (currently `2.6.0`) |
 
 **Residual ownership table:**
 
@@ -118,7 +118,8 @@ This file is **class law + residual SSOT**, not a second copy of Type 0 lifecycl
 | Primary language + toolchain policy | **this file** | posix-sh, unconstrained |
 | Package/build tool + lockfile | **this file** | none / not used |
 | Type 0 CLI surface / flags / dispatch | `requirement-shell-cli-interface` | Do not duplicate |
-| Empty argv Type O install-ensure | `requirement-shell-cli-zero-arguments` | Do not duplicate |
+| Empty argv (terminal menu, otherwise Type O) | `requirement-shell-cli-zero-arguments` | Do not duplicate |
+| Numbered TTY menu | `requirement-shell-cli-default-interaction` | Do not duplicate |
 | Self-management lifecycle | `requirement-shell-self-management` | Do not duplicate |
 | Automatic companion digest | `requirement-shell-automatic-checksum` | Do not duplicate |
 | Output SSOT (`out_*`) | `requirement-shell-output-requirements` | Do not duplicate |
@@ -197,6 +198,7 @@ This file is **class law + residual SSOT**, not a second copy of Type 0 lifecycl
 | `requirement-shell-interactive-vs-noninteractive` | Mode policy |
 | `requirement-shell-modular-function-design` | Prefixes / single-file modularity |
 | `requirement-shell-script-coding` | POSIX coding specialize-in home |
+| `requirement-shell-cli-default-interaction` | Numbered TTY menu |
 | `requirement-shell-sudo-command` | In-tool sudo allow table |
 | `docs/requirements/index.md` | Registry SSOT |
 
@@ -204,7 +206,7 @@ This file is **class law + residual SSOT**, not a second copy of Type 0 lifecycl
 
 | TP family / ID | Suite | Status |
 |----------------|-------|--------|
-| **TP-CLI-01** | `tests/test_cli.sh` | have |
+| **TP-CLI-01** | `tests/test_cli_surface.sh` | have |
 
 **Map:** `reviews/test-plan.md`.
 
@@ -218,6 +220,6 @@ This file is **class law + residual SSOT**, not a second copy of Type 0 lifecycl
 
 ---
 
-**Last Updated**: 2026-09-06  
+**Last Updated**: 2026-11-27  
 **Owner**: gitlab-nginx project maintainers  
 **Alignment**: Registry `docs/requirements/index.md`; CIAO Principles 1, 2, 4, 5, 20, 21 (v2.10.2) (https://github.com/cloudgen/ciao); CIAO-Lite (https://github.com/cloudgen/ciao-lite).

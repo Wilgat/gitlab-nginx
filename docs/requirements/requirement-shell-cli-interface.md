@@ -1,5 +1,5 @@
 **file**: docs/requirements/requirement-shell-cli-interface.md  
-**Status**: Active (Version 1.0.0)  
+**Status**: Active (Version 1.1.0)  
 **Philosophy**: CIAO / CIAO-Lite (Caution • Intentional • Anti-fragile • Over-engineered)
 
 ## 1. Purpose
@@ -13,7 +13,7 @@ It names **every routed verb twice** (this file + a topic-owner). Self-managemen
 
 ### 1.1 Human-facing
 
-**In one sentence:** You type `gitlab-nginx <command>` (or no command, which installs this program). Help lists every live command; unknown names fail with a pointer to `help`.
+**In one sentence:** You type `gitlab-nginx <command>`. On a terminal, no command opens the numbered menu. Off a terminal, no command installs this program. Help lists every live command; unknown names fail with a pointer to `help`.
 
 | Box | Meaning | Example |
 |-----|---------|---------|
@@ -23,8 +23,8 @@ It names **every routed verb twice** (this file + a topic-owner). Self-managemen
 
 | Includes | Excludes |
 |----------|----------|
-| Command table, flags, dispatcher, unknown-command | Numbered main menu (not claimed) |
-| Naming domain verbs (dual mention) | Empty argv = help |
+| Command table, flags, dispatcher, unknown-command | Menu row numbers (owned by `requirement-shell-cli-default-interaction`) |
+| Naming `menu`, `main`, and `self-install` | Empty argv = help |
 
 | Surface | What you open | What for |
 |---------|---------------|----------|
@@ -45,7 +45,7 @@ Every CIAO-Lite shell CLI **MUST** expose a documented command set. Commands **M
 
 | Category | Privilege | Meaning | Portable examples |
 |----------|-----------|---------|-------------------|
-| **Type 0 – Self-management / CLI lifecycle** | Invoking user (no elevation required for user-owned install) | Manage the CLI binary and diagnostics | `version`, `about`, `help`, `version-check`, `self-update`, `self-uninstall` |
+| **Type 0 – Self-management / CLI lifecycle** | Invoking user (no elevation required for user-owned install) | Manage the CLI binary and diagnostics | `version`, `about`, `help`, `version-check`, `self-update`, `self-uninstall`, `self-install` |
 | **Type 0 – Install CLI binary** | Invoking user (root → global path; non-root → user path) | First-time or explicit placement of the CLI | `install`; empty argv **Type O install-ensure** (not installed / local / global) — `requirement-shell-cli-zero-arguments.md` |
 | **Admin privilege (workshop Type 1)** | Already root (or documented escalation) | Host packages, GitLab/Nginx setup, dedicated-account teardown | `run`, `nginx-conf`, `ssh-hostname`, `remove-lpu` — **topic-owner:** `requirement-domain-gitlab-nginx` |
 | **Dedicated system user privilege (workshop Type 2)** | Run *as* `nginx-adm` / `gitlab-adm` | Not a CLI verb today; setup *creates* those accounts | No routed Type 2 command; `sudo -u nginx-adm nginx -t` is in-tool (sudo REQ) |
@@ -65,14 +65,16 @@ Every CIAO-Lite shell CLI **MUST** expose a documented command set. Commands **M
 | `--json` | `JSON=1` (implies quiet) | Machine-readable structured output; no human banner text |
 | `--debug` | `DEBUG=1` | Extra diagnostics when designed (must not break JSON purity on stdout) |
 | `--force` | Force/reinstall policy vars | Skip safe confirms or force reinstall only where documented; never silent security bypass |
+| `--uname-s WORD` | `GN_UNAME_S` | Test-purpose host kernel line for this run. Operand is data. Listed under **Test-purpose** in help, not with operational verbs |
+| `--uname-a WORD` | `GN_UNAME_A` | Test-purpose host `uname` line for this run. Same rules as `--uname-s` |
 
-Additional flags **MAY** be added only when documented here (or a superseding requirement) and wired in the dispatcher.
+There is no `--uname-m`, `--uname-o`, or `--uname-r`. Missing, empty, or dash-leading operands die with `Next:` (`requirement-shell-script-coding`). Additional flags **MAY** be added only when documented here (or a superseding requirement) and wired in the dispatcher.
 
 ### 2.3 Dispatcher and entry rules (portable)
 
 1. **Single entry:** A single main dispatcher (e.g. `app_main`) **MUST** parse global flags and route commands.
 2. **Unknown command:** **MUST** fail loudly with a clear error and pointer to `help` (via output SSOT).
-3. **Zero-arg install-ensure:** Empty argv **MUST** mean install-ensure (not help). Not installed → install (TTY may confirm; non-interactive / quiet / json auto). Already installed (global or local) → success no-op (“already installed”), not help and not blind reinstall. Full contract: `requirement-shell-cli-zero-arguments.md`.
+3. **Zero-arg:** No command token follows `requirement-shell-cli-zero-arguments`. On a terminal, with quiet and JSON off, that contract opens the numbered menu. Off a terminal, and under `--quiet` or `--json`, it is install-ensure (not help). `--uname-s` / `--uname-a` with no command token are still empty argv.
 4. **Idempotent install skip:** Install **MUST** no-op when already installed unless force/reinstall policy is set.
 5. **No raw user I/O:** User-facing messages **MUST** go through the centralized `out_*` system (see output template/term).
 
@@ -92,9 +94,10 @@ Destructive Type 0 actions (e.g. uninstall) **MUST** confirm when interactive un
 `help` **MUST** list:
 
 - Usage line  
-- Every supported command with one-line purpose  
+- Every supported command with one-line purpose, including `menu`, `main`, and `self-install`  
 - Privilege category (at least Type 0 vs elevated vs system-user when those exist)  
 - Global flags  
+- A **Test-purpose** heading for `--uname-s WORD` and `--uname-a WORD`, apart from operational verbs. The operand word in help is `WORD`, not a sample host line  
 
 In JSON mode, help **MUST NOT** dump long human text; return a short structured success/note object instead.
 
@@ -106,7 +109,7 @@ In JSON mode, help **MUST NOT** dump long human text; return a short structured 
 | **Primary executable** | Repo root `./gitlab-nginx` (POSIX `/bin/sh`, single-file for `curl \| sh`) |
 | **Dispatcher** | `app_main` (always invoked at end of script: `app_main "$@"` — no `${0##*/}` / APP_NAME basename gate; required for `curl \| sh`) |
 | **Output SSOT** | `out_text` + wrappers (`out_info`, `out_success`, `out_warn`, `out_error`, `out_die`, `out_plain`, `out_json`, …) |
-| **Version SSOT** | `VERSION` hard-assign in script config block (`VERSION="2.5.4"`) |
+| **Version SSOT** | `VERSION` hard-assign in script config block (`VERSION="2.6.0"`) |
 | **Install paths** | Global: `GLOBAL_BIN` default `/usr/local/bin`; User: `USER_BIN` default `${HOME}/.local/bin` |
 | **Remote channel env (help surface)** | `REPO_USER` / `REPO_NAME` (defaults `Wilgat` / `gitlab-nginx`); `SCRIPT_URL` composed default `https://raw.githubusercontent.com/${REPO_USER}/${REPO_NAME}/main/${APP_NAME}` (literal product default: `https://raw.githubusercontent.com/Wilgat/gitlab-nginx/main/gitlab-nginx`; override via env). **`help` / `about` MUST list these operator channel vars as designed — MUST NOT list `CHECKSUM`** (install-path runtime pin only; see `requirement-shell-automatic-checksum.md`) |
 | **Admin-privilege commands** | Named here; **owned** by `requirement-domain-gitlab-nginx`: `run`, `nginx-conf`, `ssh-hostname`, `remove-lpu` |
@@ -117,14 +120,16 @@ In JSON mode, help **MUST NOT** dump long human text; return a short structured 
 
 | Command | Type | Handler (current) | Required behavior |
 |---------|------|-------------------|-------------------|
-| *(no args — empty argv)* | Type 0 | `app_main` → `inst_maybe_install` / `inst_perform_install` | **Type O install-ensure** (not Type N help): not-installed / local / global; never help; see `requirement-shell-cli-zero-arguments.md` |
+| *(no args — empty argv)* | Type 0 | `app_dispatch_empty` | Terminal and not quiet/json → numbered menu. Otherwise **Type O install-ensure** (not Type N help). See `requirement-shell-cli-zero-arguments.md` and `requirement-shell-cli-default-interaction.md` |
 | `install` | Type 0 | `inst_perform_install` | Install binary for current privilege (root→global, user→local); idempotent unless force reinstall |
+| `self-install` | Type 0 | `inst_self_install` | Place this CLI only: copy `$0` when it is a readable file, else the download path. **Topic-owner:** `requirement-shell-self-management` |
+| `menu` (alias `main`) | Type 0 | `app_cmd_menu` | Numbered menu on a terminal. Off a terminal, or with `--json` / `--quiet`, die with `Next:`. **Topic-owner:** `requirement-shell-cli-default-interaction`. Not a numbered row |
 | `version` | Type 0 | `app_main` / `app_version` | Print local version; JSON object when `--json` |
-| `about` | Type 0 | `app_about` | Diagnostics: install presence, paths, user, shell, TTY; **Cache folder used**, **preferred**, **1st fallback**, **2nd fallback** when this host has one, and **Persistence storage** (`requirement-shell-cli-storage`); JSON when `--json`; **no `CHECKSUM` field** |
+| `about` | Type 0 | `app_about` | Diagnostics: install presence, paths, user, shell, TTY; **Cache folder used**, **preferred**, **1st fallback**, **2nd fallback** when this host has one, and **Persistence storage** (`requirement-shell-cli-storage`); JSON adds `host_kernel` (`util_uname -s`) and `host_uname` (`util_uname -a`); **no `CHECKSUM` field** |
 | `version-check` | Type 0 | `ver_check` | Compare local vs remote `VERSION` from `SCRIPT_URL`; fail clearly if URL unset/unreachable |
 | `self-update` | Type 0 | `inst_self_update` | Fetch remote version; reinstall when policy allows; reuse install primitives |
 | `self-uninstall` | Type 0 | `inst_self_uninstall` | Remove managed binary; PATH cleanup only if `~/.local/bin` empty (user installs) |
-| `help` | Type 0 | `app_help` (live SSOT; `show_gitlab_nginx_help` is alias only — **MUST NOT** keep a second catalog) | Full usage in human mode; lists `setup` as alias of `run`; domain **read** (`domains`/`email`) separate from domain **setup** (root); short JSON note in JSON mode; Environment lists channel vars only — **not** `CHECKSUM` |
+| `help` | Type 0 | `app_help` (live SSOT; `show_gitlab_nginx_help` is alias only — **MUST NOT** keep a second catalog) | Full usage in human mode; lists `setup` as alias of `run`; lists `menu` / `main` / `self-install`; **Test-purpose** heading for `--uname-s` / `--uname-a`; domain **read** (`domains`/`email`) separate from domain **setup** (root); JSON note names `self-install` and those overlays; Environment lists channel vars only — **not** `CHECKSUM` |
 | `run` (alias `setup`) | Admin (root) | `run_interactive_setup` / `run_non_interactive_setup` | Full GitLab+Nginx setup. **Topic-owner:** `requirement-domain-gitlab-nginx`. Sample: `sudo gitlab-nginx run` |
 | `domains` | Invoker (read) | `show_domains` | Show saved domains. **Topic-owner:** domain REQ. Sample: `gitlab-nginx domains` |
 | `email` | Invoker (read) | `show_email` | Show saved Let's Encrypt email. **Topic-owner:** domain REQ. Sample: `gitlab-nginx email` |
@@ -139,21 +144,23 @@ In JSON mode, help **MUST NOT** dump long human text; return a short structured 
 | `--quiet`, `-q` | Set `QUIET=1` in `app_main` |
 | `--json` | Set `JSON=1` and `QUIET=1` in `app_main` |
 | `--debug` | Set `DEBUG=1` in `app_main` |
-| `--force` | Parsed by `app_main` → `FORCE=1` and `FORCE_REINSTALL=1`; used by install reinstall, self-update (incl. deliberate downgrade), and uninstall confirm skip. **`--reset` and `--reinstall` are the same as `--force`** and **MUST** be listed in help |
+| `--force` | Parsed by `app_main` → `FORCE=1` and `FORCE_REINSTALL=1`; used by install reinstall, self-update (incl. deliberate downgrade), self-install replace, and uninstall confirm skip. **`--reset` and `--reinstall` are the same as `--force`** and **MUST** be listed in help |
+| `--uname-s WORD` / `--uname-a WORD` | Parsed before storage resolve and again in the verb loop. Set `GN_UNAME_S` / `GN_UNAME_A`. Not commands. Help lists them under **Test-purpose** |
 
 #### Dispatcher acceptance criteria (this project)
 
-1. Unknown token after flag parse → `out_die` with pointer to `gitlab-nginx help`.  
-2. Zero-arg → install-ensure: not installed → install; already installed (local or global) → already-installed success (not help); failures non-zero.  
+1. Unknown token after flag parse → `out_die` with `Unknown command` and `Next:` pointing at `gitlab-nginx help`. Category words `self-management` and `language` are unknown argv tokens.  
+2. No command token → `app_dispatch_empty` (menu on a terminal; install-ensure otherwise). Failures of the install path are non-zero.  
 3. Command routing table in `app_main` **must** include every row in the command table above.  
-4. Help text **must** stay aligned with that table (no orphan commands, no listed-but-unrouted commands).  
+4. Help text **must** stay aligned with that table (no orphan commands, no listed-but-unrouted commands, no Java/Maven/timer catalog).  
 5. User-facing strings **must not** use raw `echo`/`printf` outside the `out_*` system (protected low-level helpers excepted only if already CIAO-marked and not for general messages).
 
-#### Explicitly out of scope until a new requirement
+#### Explicitly out of scope
 
 - Extra host-bootstrap verbs (`prerequisites`, Docker engine install as a separate command)  
 - A routed Type 2 command that *is* `nginx-adm` (setup creates the account; no `gitlab-nginx as-nginx-adm` verb)  
-- Numbered main menu / `menu` command (not claimed; empty argv remains install-ensure)  
+- A sudoers menu row  
+- Shell-rc test switches (`rc-test` and the same family). This product does not claim shell-rc drills  
 
 ### 2.7 Why This Requirement Exists (Direct CIAO Alignment)
 
@@ -189,7 +196,7 @@ In JSON mode, help **MUST NOT** dump long human text; return a short structured 
 3. Force manual `sudo` as the only UX for every elevated sub-step when internal escalation is the designed pattern (when Type 1 is introduced).  
 4. Bypass `out_*` with raw user-facing `echo`/`printf` for normal messages.  
 5. Break the contract that `--json` implies quiet and machine-oriented output.  
-6. Drop zero-arg install-ensure for the classic `curl | sh` path (including already-installed success no-op) without an explicit requirement change (`requirement-shell-cli-zero-arguments.md`).  
+6. Drop zero-arg install-ensure for the classic `curl | sh` path (including already-installed success no-op) without an explicit requirement change (`requirement-shell-cli-zero-arguments.md`). A terminal with no command opens the menu; that does not replace the pipe path.
 7. Document flags in help that the dispatcher does not parse (or leave `--force` documented-only).  
 7b. Keep a second help catalog (`show_gitlab_nginx_help` or `cat <<EOF` usage text) that lists foreign verbs (`status`, Java/Maven, timer) or omits live domain rows.  
 8. Invent a dedicated system user as mandatory for Type 0 CLI self-management without a specialized architecture requirement.
@@ -219,7 +226,8 @@ This requirement is satisfied for the gitlab-nginx shell CLI when all of the fol
 | `docs/requirements/requirement-shell-self-management.md` | Lifecycle command semantics |
 | `docs/requirements/requirement-shell-output-requirements.md` | Output SSOT and channels |
 | `docs/requirements/requirement-shell-interactive-vs-noninteractive.md` | TTY / automation mode behavior |
-| `docs/requirements/requirement-shell-cli-zero-arguments.md` | Empty argv install-ensure (not installed / local / global) |
+| `docs/requirements/requirement-shell-cli-zero-arguments.md` | Empty argv split (terminal menu / otherwise install-ensure) |
+| `docs/requirements/requirement-shell-cli-default-interaction.md` | Numbered menu |
 | `docs/requirements/requirement-shell-idempotency.md` | Re-run safety for ensure ops |
 | `docs/requirements/requirement-shell-modular-function-design.md` | Prefix ownership (`app_`, `inst_`, `out_*`) |
 | `docs/requirements/requirement-domain-gitlab-nginx.md` | Domain verb **topic-owner** (dual mention) |
@@ -230,17 +238,19 @@ This requirement is satisfied for the gitlab-nginx shell CLI when all of the fol
 
 When this program runs on Termux, Git Bash, Windows Command Prompt, or the same class: **admin privilege** and **dedicated system user privilege** are unused. Do not wrap `sudo`, do not wrap Linux `apt`/`dnf`, do not create dedicated system users, and do not recommend `sudo curl | sh`. Git Bash and Windows cmd must not invoke Termux `pkg`.
 
-**This requirement:** `run`, `nginx-conf`, `ssh-hostname`, and `remove-lpu` are unused on that class; `help` still lists them as Linux-host commands. Self-management (`install` locally, `version`, `about`, `help`) remains available as yourself.
+**This requirement:** `run`, `nginx-conf`, `ssh-hostname`, and `remove-lpu` are unused on that class; `help` still lists them as Linux-host commands. Self-management (`install` locally, `self-install`, `version`, `about`, `help`, `menu` on a terminal) remains available as yourself.
 
 ## Design-time verification
 
 | TP family / ID | Suite | Status |
 |----------------|-------|--------|
-| **TP-CLI-01…09** | `tests/test_cli.sh` | have |
-| **TP-GLN-01** | `tests/test_domain.sh` | have |
+| **TP-CLI-01…03, 06…09, 23** | `tests/test_cli_surface.sh` | have |
+| **TP-CLI-13…21** | `tests/test_cli_menu.sh` | have |
+| **TP-UNAME-01…05** | `tests/test_uname.sh` | have |
+| **TP-GLN-01** | `tests/test_domain_read.sh` | have |
 
 **Map:** `reviews/test-plan.md`.
 
-**Last Updated**: 2026-09-27  
+**Last Updated**: 2026-11-27  
 **Owner**: gitlab-nginx project maintainers  
 **Alignment**: Registry `docs/requirements/index.md`; CIAO Principles 1, 2, 3, 5, 6, 10, 16, 4, 20 (v2.10.2) (https://github.com/cloudgen/ciao); CIAO-Lite (https://github.com/cloudgen/ciao-lite).

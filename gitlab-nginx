@@ -14,8 +14,9 @@
 # Plus CIAO Protection Zones and "DO NOT MODIFY" rules.
 # Project requirements (docs/requirements/ only — never cite templates here):
 # - requirement-shell-cli-interface.md
-# - requirement-shell-cli-zero-arguments.md  (Type O empty argv = install-ensure)
-# - requirement-shell-cli-storage.md         (cache folder + persistence storage + about fields)
+# - requirement-shell-cli-zero-arguments.md  (off-TTY empty argv = install-ensure; TTY empty argv = menu)
+# - requirement-shell-cli-default-interaction.md (numbered menu + languages)
+# - requirement-shell-cli-storage.md         (cache folder per login and process + persistence + about fields)
 # - requirement-shell-idempotency.md
 # - requirement-shell-self-management.md
 # - requirement-shell-modular-function-design.md
@@ -48,8 +49,8 @@ APP_NAME="gitlab-nginx"
 : "${SHORT_DESCRIPTION:=${APP_DESC}}"
 : "${DESCRIPTION:=POSIX /bin/sh CLI you can install as yourself: install, version-check, self-update, self-uninstall, about, plus GitLab/Nginx domain setup (domain setup needs root).}"
 # Product version SSOT (semver). Extractors use: grep \'^VERSION="\'
-VERSION="2.5.4"
-: "${VERSION:=2.5.4}"
+VERSION="2.6.0"
+: "${VERSION:=2.6.0}"
 
 # Runtime flags (safe defaults)
 : "${QUIET:=0}"
@@ -155,9 +156,9 @@ out_text() {
             ;;
     esac
 
-    local RED='' GREEN='' YELLOW='' BLUE='' NC=''
+    local RED='' GREEN='' YELLOW='' BLUE='' DESC='' NC=''
     [ "${TTY:-0}" -eq 1 ] && [ "${QUIET}" -eq 0 ] && [ "${JSON}" -eq 0 ] && {
-        RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
+        RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; DESC='\033[3;37m'; NC='\033[0m'
     }
 
     case "${level}" in
@@ -168,6 +169,9 @@ out_text() {
         out_success) printf "${GREEN}[OK]${NC} %s\n" "${msg}" ;;
         plain)       printf "%s\n" "${msg}" ;;
         plain_n)     printf "%s" "${msg}" ;;
+        menu_choice)
+            printf '%s. %s: %b%s%b\n' "${3-}" "${4-}" "${DESC}" "${5-}" "${NC}"
+            ;;
         *)           printf "%s\n" "${msg}" ;;
     esac
 }
@@ -374,6 +378,47 @@ out_empty_line() { out_text plain ""; }
 # Last reviewed: 29 April 2026
 # =============================================================================
 out_double_line() { out_text plain "=================================================="; }
+
+
+# =============================================================================
+# out_menu_choice() - Numbered menu row
+# =============================================================================
+#
+# GENERAL PURPOSE:
+# Print `n. verb: explain`. On a TTY the explain is italic and light gray.
+# Number and verb stay unstyled. Rows with no explain (Exit, Back) print
+# `n. label` only. Quiet and JSON follow out_text.
+#
+# ALIGNMENT: requirement-shell-output-requirements.md
+#            requirement-shell-cli-default-interaction.md
+# Last updated: 2026-11-27
+# =============================================================================
+out_menu_choice() {
+    _n="${1-}"
+    _label="${2-}"
+    _desc="${3-}"
+    if [ -n "${_desc}" ]; then
+        out_text menu_choice "" "${_n}" "${_label}" "${_desc}"
+    else
+        out_plain "${_n}. ${_label}"
+    fi
+    unset _n _label _desc
+}
+
+# Identity token for capture. TTY: bold name, italic version.
+# Off-TTY / JSON: plain APP_NAME(VERSION). Not a product banner by itself.
+util_app_ident() {
+    : "${APP_NAME:=gitlab-nginx}"
+    : "${VERSION:=2.6.0}"
+    : "${TTY:=0}"
+    : "${JSON:=0}"
+    if [ "${TTY}" -eq 1 ] && [ "${JSON}" -eq 0 ]; then
+        printf '\033[1m%s\033[0m(\033[3m%s\033[0m)' "${APP_NAME}" "${VERSION}"
+        return 0
+    fi
+    printf '%s(%s)' "${APP_NAME}" "${VERSION}"
+}
+
 
 # =============================================================================
 # out_json() - JSON output helper
@@ -599,6 +644,114 @@ inst_perform_install() {
         return 1
     fi
 
+    return 0
+}
+
+# =============================================================================
+# inst_self_install() - Place this CLI only (copy the running script, or download)
+# =============================================================================
+#
+# GENERAL PURPOSE:
+# Menu row 67 and the self-install verb. When $0 is a readable file, copy it
+# (no download). Otherwise use the existing download install path.
+# Already installed and no --force is a success no-op.
+# Dest mode 0755 global / 0700 local. Then path_add_shell on the copy path.
+# Does not run the GitLab payload. inst_perform_install stays unchanged.
+#
+# ALIGNMENT: requirement-shell-self-management.md
+# Last updated: 2026-11-27
+# =============================================================================
+inst_self_install() {
+    : "${GLOBAL_BIN:=/usr/local/bin}"
+    : "${USER_BIN:=${HOME}/.local/bin}"
+    : "${INSTALL_PATH:=${GLOBAL_BIN}/${APP_NAME}}"
+    : "${FORCE_REINSTALL:=0}"
+    : "${JSON:=0}"
+    : "${VERSION:=2.6.0}"
+    : "${REMOTE_VERSION:=${VERSION}}"
+
+    if [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ]; then
+        IS_ROOT=1
+        INSTALL_PATH="${GLOBAL_BIN}/${APP_NAME}"
+        _si_mode=0755
+    else
+        IS_ROOT=0
+        INSTALL_PATH="${USER_BIN}/${APP_NAME}"
+        _si_mode=0700
+    fi
+
+    if [ "${JSON}" -eq 0 ]; then
+        out_info "Starting self-install of ${APP_NAME} ${REMOTE_VERSION}..."
+    fi
+
+    if inst_is_installed && [ "${FORCE_REINSTALL}" -eq 0 ]; then
+        if [ "${JSON}" -eq 1 ]; then
+            out_json "out_success" "${APP_NAME} is already installed."
+        else
+            out_success "${APP_NAME} is already installed."
+            out_info "Use --force only to reinstall deliberately (or run: ${APP_NAME} self-update)."
+        fi
+        unset _si_mode
+        return 0
+    fi
+
+    if [ -f "$0" ] && [ -r "$0" ]; then
+        if ! inst_perform_install_prepare_target; then
+            unset _si_mode
+            return 1
+        fi
+        _si_tmp=$(mktemp -t "${APP_NAME}.XXXXXX")
+        if [ -z "${_si_tmp}" ]; then
+            if [ "${JSON}" -eq 1 ]; then
+                out_json_error "Failed to create temporary file" "io_error"
+            else
+                out_error "Failed to create temporary file"
+            fi
+            unset _si_mode _si_tmp
+            return 1
+        fi
+        if ! cp "$0" "${_si_tmp}"; then
+            rm -f "${_si_tmp}" 2>/dev/null || true
+            if [ "${JSON}" -eq 1 ]; then
+                out_json_error "Failed to copy $0" "io_error"
+            else
+                out_error "Failed to copy $0"
+            fi
+            unset _si_mode _si_tmp
+            return 1
+        fi
+        chmod "${_si_mode}" "${_si_tmp}" 2>/dev/null || true
+        rm -f "${INSTALL_PATH}" 2>/dev/null || true
+        if ! mv "${_si_tmp}" "${INSTALL_PATH}" 2>/dev/null; then
+            rm -f "${_si_tmp}" 2>/dev/null || true
+            if [ "${JSON}" -eq 1 ]; then
+                out_json_error "Failed to move to ${INSTALL_PATH}" "io_error"
+            else
+                out_error "Failed to move to ${INSTALL_PATH}"
+            fi
+            unset _si_mode _si_tmp
+            return 1
+        fi
+        chmod "${_si_mode}" "${INSTALL_PATH}" 2>/dev/null || true
+        path_add_shell
+        if [ "${JSON}" -eq 1 ]; then
+            out_json "out_success" "${APP_NAME} ${REMOTE_VERSION} successfully installed to ${INSTALL_PATH}" "path" "${INSTALL_PATH}"
+        else
+            out_success "${APP_NAME} ${REMOTE_VERSION} successfully installed to ${INSTALL_PATH}"
+            out_info "Installed from the running script (no download)."
+        fi
+        unset _si_mode _si_tmp
+        return 0
+    fi
+
+    if ! inst_perform_install; then
+        unset _si_mode
+        return 1
+    fi
+    if [ -e "${INSTALL_PATH}" ]; then
+        chmod "${_si_mode}" "${INSTALL_PATH}" 2>/dev/null || true
+    fi
+    unset _si_mode
     return 0
 }
 
@@ -2005,6 +2158,8 @@ util_backup() {
 # A missed tier is silent. Error only when every tier for this host failed.
 # Test-purpose: GITLAB_NGINX_CACHE_HOST=linux|gitbash|mac
 #               GITLAB_NGINX_CACHE_SKIP=preferred skips tier 1 with no message
+# Host class uses that variable, else a bare util_uname (real OS name).
+# --uname-s does not change this chain.
 #
 # ECHO EXCEPTION (class B – function return-via-stdout):
 # These helpers print paths for $(…) capture, not product UI. Failures use out_die.
@@ -2021,7 +2176,7 @@ util_cache_host_kind() {
         printf '%s' "gitbash"
         return 0
     fi
-    case "$(uname -s 2>/dev/null)" in
+    case "$(util_uname 2>/dev/null)" in
         MINGW*|MSYS*) printf '%s' "gitbash" ;;
         Darwin) printf '%s' "mac" ;;
         *) printf '%s' "linux" ;;
@@ -2142,6 +2297,7 @@ util_cache_try_dir() {
 # Last reviewed: 2026-09-27
 # SSOT: requirement-shell-cli-storage.md
 # =============================================================================
+
 util_resolve_storage() {
     : "${USERNAME:=unknown}"
     : "${APP_NAME:=app}"
@@ -2173,6 +2329,70 @@ util_resolve_storage() {
     unset _storage_candidate _pref _fb1 _fb2
     return 0
 }
+
+# =============================================================================
+# util_uname() - only product read of a uname result
+# =============================================================================
+#
+# GENERAL PURPOSE:
+# Flags are -s, -a, -m, -o, -r, or none. --uname-s and --uname-a inject
+# the -s and -a lines for this run (GN_UNAME_S / GN_UNAME_A). -m, -o, -r,
+# and a bare call always run the real uname. The injected line is data:
+# this function does not eval it, pass it to sh -c, or splice it into a
+# command string.
+#
+# ALIGNMENT: requirement-shell-script-coding.md
+# Last updated: 2026-11-27
+# =============================================================================
+util_uname() {
+    _uu_flag="${1:-}"
+    case "${_uu_flag}" in
+        -s)
+            if [ -n "${GN_UNAME_S+x}" ]; then
+                printf '%s\n' "${GN_UNAME_S}"
+                unset _uu_flag
+                return 0
+            fi
+            ;;
+        -a)
+            if [ -n "${GN_UNAME_A+x}" ]; then
+                printf '%s\n' "${GN_UNAME_A}"
+                unset _uu_flag
+                return 0
+            fi
+            ;;
+    esac
+    if [ -n "${_uu_flag}" ]; then
+        uname "${_uu_flag}" 2>/dev/null
+    else
+        uname 2>/dev/null
+    fi
+    _uu_ec=$?
+    unset _uu_flag
+    return ${_uu_ec}
+}
+
+# OS display name for the non-root server board. os-release NAME, else
+# util_uname -s, else Linux. Do not hardcode a distro name.
+util_os_name() {
+    _os_name=""
+    if [ -r /etc/os-release ]; then
+        _os_name=$(awk -F= '$1=="NAME"{gsub(/"/,"",$2); print $2; exit}' /etc/os-release 2>/dev/null || true)
+    fi
+    if [ -z "${_os_name}" ]; then
+        _os_name=$(util_uname -s 2>/dev/null || true)
+    fi
+    if [ -z "${_os_name}" ]; then
+        _os_name="Linux"
+    fi
+    printf '%s\n' "${_os_name}"
+    unset _os_name
+}
+
+gln_is_root() {
+    [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ]
+}
+
 
 # =============================================================================
 # util_mktemp() - Isolated scratch file (consume EFFECTIVE_STORAGE_DIR)
@@ -2505,7 +2725,7 @@ USERNAME="$(id -un 2>/dev/null || echo "unknown")"
 
 detect_nginx_platform_paths() {
     local os_type
-    os_type=$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
+    os_type=$(util_uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
 
     case "$os_type" in
         darwin*)  # macOS
@@ -3289,7 +3509,7 @@ install_certbot() {
 
     # Detect platform
     local OS
-    OS=$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
+    OS=$(util_uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
 
     case "$OS" in
         linux*)
@@ -3810,7 +4030,7 @@ install_nginx() {
 
     # Detect platform
     local OS
-    OS=$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
+    OS=$(util_uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
 
     case "$OS" in
         linux*)
@@ -4997,7 +5217,7 @@ install_gitlab_ce() {
 
     # Detect platform
     local OS
-    OS=$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
+    OS=$(util_uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
 
     case "$OS" in
         linux*)
@@ -5754,11 +5974,979 @@ remove_least_privilege_operators() {
 
 
 # =============================================================================
+# app_menu_text() - Menu copy for APP_LANG
+# =============================================================================
+# GENERAL PURPOSE:
+# Menu strings for en, zh-Hans, zh-Hant, es, ar, fr, pt, ru, de, ja, ko, nl, el.
+# Pure data. No input builtin. Safe to capture with command substitution.
+# A missing key prints nothing. The operand of a sentence is data.
+#
+# ALIGNMENT: requirement-shell-cli-default-interaction.md
+# Last updated: 2026-11-27
+# =============================================================================
+app_menu_text() {
+    _mt_key=${1-}
+    _mt_extra=${2-}
+    _mt_lang=${APP_LANG:-en}
+    case "${_mt_lang}" in
+        zh-Hans|zh-Hant|es|ar|fr|pt|ru|de|ja|ko|nl|el) ;;
+        *) _mt_lang=en ;;
+    esac
+    _mt_out=""
+    case "${_mt_key}" in
+        short_desc)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="带外部 Nginx 与 Let's Encrypt 的 GitLab CE" ;;
+                zh-Hant) _mt_out="帶外部 Nginx 與 Let's Encrypt 的 GitLab CE" ;;
+                es) _mt_out="GitLab CE con Nginx externo y Let's Encrypt" ;;
+                ar) _mt_out="GitLab CE مع Nginx خارجي و Let's Encrypt" ;;
+                fr) _mt_out="GitLab CE avec Nginx externe et Let's Encrypt" ;;
+                pt) _mt_out="GitLab CE com Nginx externo e Let's Encrypt" ;;
+                ru) _mt_out="GitLab CE с внешним Nginx и Let's Encrypt" ;;
+                de) _mt_out="GitLab CE mit externem Nginx und Let's Encrypt" ;;
+                ja) _mt_out="外部 Nginx と Let's Encrypt の GitLab CE" ;;
+                ko) _mt_out="외부 Nginx와 Let's Encrypt가 있는 GitLab CE" ;;
+                nl) _mt_out="GitLab CE met externe Nginx en Let's Encrypt" ;;
+                el) _mt_out="GitLab CE με εξωτερικό Nginx και Let's Encrypt" ;;
+                *) _mt_out="GitLab CE with external Nginx and Let's Encrypt" ;;
+            esac
+            ;;
+        cat_client)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="客户端" ;;
+                zh-Hant) _mt_out="用戶端" ;;
+                es) _mt_out="cliente" ;;
+                ar) _mt_out="عميل" ;;
+                fr) _mt_out="client" ;;
+                pt) _mt_out="cliente" ;;
+                ru) _mt_out="клиент" ;;
+                de) _mt_out="Client" ;;
+                ja) _mt_out="クライアント" ;;
+                ko) _mt_out="클라이언트" ;;
+                nl) _mt_out="client" ;;
+                el) _mt_out="πελάτης" ;;
+                *) _mt_out="client-side" ;;
+            esac
+            ;;
+        cat_server)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="服务器端" ;;
+                zh-Hant) _mt_out="伺服器端" ;;
+                es) _mt_out="servidor" ;;
+                ar) _mt_out="خادم" ;;
+                fr) _mt_out="serveur" ;;
+                pt) _mt_out="servidor" ;;
+                ru) _mt_out="сервер" ;;
+                de) _mt_out="Server" ;;
+                ja) _mt_out="サーバー" ;;
+                ko) _mt_out="서버" ;;
+                nl) _mt_out="server" ;;
+                el) _mt_out="διακομιστής" ;;
+                *) _mt_out="server-side" ;;
+            esac
+            ;;
+        cat_self)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="自我管理" ;;
+                zh-Hant) _mt_out="自我管理" ;;
+                es) _mt_out="autogestión" ;;
+                ar) _mt_out="إدارة-ذاتية" ;;
+                fr) _mt_out="autogestion" ;;
+                pt) _mt_out="autogestão" ;;
+                ru) _mt_out="самоуправление" ;;
+                de) _mt_out="Selbstverwaltung" ;;
+                ja) _mt_out="自己管理" ;;
+                ko) _mt_out="자기관리" ;;
+                nl) _mt_out="zelfbeheer" ;;
+                el) _mt_out="αυτοδιαχείριση" ;;
+                *) _mt_out="self-management" ;;
+            esac
+            ;;
+        cat_language)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="语言" ;;
+                zh-Hant) _mt_out="語言" ;;
+                es) _mt_out="idioma" ;;
+                ar) _mt_out="لغة" ;;
+                fr) _mt_out="langue" ;;
+                pt) _mt_out="idioma" ;;
+                ru) _mt_out="язык" ;;
+                de) _mt_out="Sprache" ;;
+                ja) _mt_out="言語" ;;
+                ko) _mt_out="언어" ;;
+                nl) _mt_out="taal" ;;
+                el) _mt_out="γλώσσα" ;;
+                *) _mt_out="language" ;;
+            esac
+            ;;
+        front_client_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="查看已保存的域名和 Let's Encrypt 邮箱" ;;
+                zh-Hant) _mt_out="查看已保存的網域和 Let's Encrypt 郵箱" ;;
+                es) _mt_out="ver los dominios guardados y el correo de Let's Encrypt" ;;
+                ar) _mt_out="عرض النطاقات المحفوظة وبريد Let's Encrypt" ;;
+                fr) _mt_out="lire les domaines enregistrés et le courriel Let's Encrypt" ;;
+                pt) _mt_out="ver os domínios salvos e o e-mail do Let's Encrypt" ;;
+                ru) _mt_out="показать сохранённые домены и почту Let's Encrypt" ;;
+                de) _mt_out="gespeicherte Domains und die Let's-Encrypt-E-Mail lesen" ;;
+                ja) _mt_out="保存済みドメインと Let's Encrypt のメールを見る" ;;
+                ko) _mt_out="저장된 도메인과 Let's Encrypt 메일을 봅니다" ;;
+                nl) _mt_out="opgeslagen domeinen en het Let's Encrypt-adres lezen" ;;
+                el) _mt_out="ανάγνωση αποθηκευμένων τομέων και email Let's Encrypt" ;;
+                *) _mt_out="read saved domains and the Let's Encrypt email" ;;
+            esac
+            ;;
+        front_server_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="在你管理的 Nginx 后面安装 GitLab 主机" ;;
+                zh-Hant) _mt_out="在你管理的 Nginx 後面安裝 GitLab 主機" ;;
+                es) _mt_out="preparar el host GitLab detrás del Nginx que controlas" ;;
+                ar) _mt_out="إعداد مضيف GitLab خلف Nginx الذي تديره" ;;
+                fr) _mt_out="préparer l'hôte GitLab derrière le Nginx que vous contrôlez" ;;
+                pt) _mt_out="preparar o host GitLab atrás do Nginx que você controla" ;;
+                ru) _mt_out="настройка узла GitLab за вашим Nginx" ;;
+                de) _mt_out="GitLab-Host hinter dem Nginx einrichten, den Sie steuern" ;;
+                ja) _mt_out="自分で管理する Nginx の背後に GitLab ホストを用意する" ;;
+                ko) _mt_out="직접 관리하는 Nginx 뒤에 GitLab 호스트를 준비합니다" ;;
+                nl) _mt_out="GitLab-host achter de Nginx die u beheert" ;;
+                el) _mt_out="ρύθμιση κεντρικού GitLab πίσω από το Nginx που ελέγχετε" ;;
+                *) _mt_out="GitLab host setup behind Nginx you control" ;;
+            esac
+            ;;
+        front_self_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="这个命令行程序的安装、版本、更新与卸载" ;;
+                zh-Hant) _mt_out="這個命令列程式的安裝、版本、更新與解除安裝" ;;
+                es) _mt_out="instalación, versión, actualización y desinstalación de este CLI" ;;
+                ar) _mt_out="تثبيت هذا البرنامج وإصداره وتحديثه وإزالته" ;;
+                fr) _mt_out="installation, version, mise à jour et retrait de ce CLI" ;;
+                pt) _mt_out="instalação, versão, atualização e remoção deste CLI" ;;
+                ru) _mt_out="установка, версия, обновление и удаление этой программы" ;;
+                de) _mt_out="Installation, Version, Update und Entfernung dieses CLI" ;;
+                ja) _mt_out="この CLI の配置、版、更新、削除" ;;
+                ko) _mt_out="이 CLI의 설치, 버전, 업데이트, 제거" ;;
+                nl) _mt_out="installatie, versie, update en verwijdering van deze CLI" ;;
+                el) _mt_out="εγκατάσταση, έκδοση, ενημέρωση και αφαίρεση αυτού του CLI" ;;
+                *) _mt_out="this CLI install, version, update, uninstall" ;;
+            esac
+            ;;
+        front_language_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="选择此菜单的语言" ;;
+                zh-Hant) _mt_out="選擇此選單的語言" ;;
+                es) _mt_out="elija el idioma de este menú" ;;
+                ar) _mt_out="اختر لغة هذه القائمة" ;;
+                fr) _mt_out="choisir la langue de ce menu" ;;
+                pt) _mt_out="escolha o idioma deste menu" ;;
+                ru) _mt_out="выберите язык этого меню" ;;
+                de) _mt_out="Sprache für dieses Menü wählen" ;;
+                ja) _mt_out="このメニューの言語を選ぶ" ;;
+                ko) _mt_out="이 메뉴의 언어를 고릅니다" ;;
+                nl) _mt_out="kies de taal van dit menu" ;;
+                el) _mt_out="επιλέξτε τη γλώσσα αυτού του μενού" ;;
+                *) _mt_out="choose the language for this menu" ;;
+            esac
+            ;;
+        client_11_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="显示已保存的域名" ;;
+                zh-Hant) _mt_out="顯示已保存的網域" ;;
+                es) _mt_out="mostrar los dominios guardados" ;;
+                ar) _mt_out="عرض أسماء النطاقات المحفوظة" ;;
+                fr) _mt_out="afficher les domaines enregistrés" ;;
+                pt) _mt_out="mostrar os domínios salvos" ;;
+                ru) _mt_out="показать сохранённые домены" ;;
+                de) _mt_out="gespeicherte Domainnamen zeigen" ;;
+                ja) _mt_out="保存済みドメイン名を表示する" ;;
+                ko) _mt_out="저장된 도메인 이름을 표시합니다" ;;
+                nl) _mt_out="opgeslagen domeinnamen tonen" ;;
+                el) _mt_out="εμφάνιση αποθηκευμένων τομέων" ;;
+                *) _mt_out="show saved domain names" ;;
+            esac
+            ;;
+        client_12_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="显示已保存的 Let's Encrypt 邮箱" ;;
+                zh-Hant) _mt_out="顯示已保存的 Let's Encrypt 郵箱" ;;
+                es) _mt_out="mostrar el correo Let's Encrypt guardado" ;;
+                ar) _mt_out="عرض بريد Let's Encrypt المحفوظ" ;;
+                fr) _mt_out="afficher le courriel Let's Encrypt enregistré" ;;
+                pt) _mt_out="mostrar o e-mail Let's Encrypt salvo" ;;
+                ru) _mt_out="показать сохранённую почту Let's Encrypt" ;;
+                de) _mt_out="gespeicherte Let's-Encrypt-E-Mail zeigen" ;;
+                ja) _mt_out="保存済み Let's Encrypt メールを表示する" ;;
+                ko) _mt_out="저장된 Let's Encrypt 메일을 표시합니다" ;;
+                nl) _mt_out="het opgeslagen Let's Encrypt-adres tonen" ;;
+                el) _mt_out="εμφάνιση του αποθηκευμένου email Let's Encrypt" ;;
+                *) _mt_out="show the saved Let's Encrypt email" ;;
+            esac
+            ;;
+        server_21_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="完整的 GitLab 主机安装（需要 root）" ;;
+                zh-Hant) _mt_out="完整的 GitLab 主機安裝（需要 root）" ;;
+                es) _mt_out="preparación completa del host GitLab (root)" ;;
+                ar) _mt_out="إعداد مضيف GitLab الكامل (root)" ;;
+                fr) _mt_out="préparation complète de l'hôte GitLab (root)" ;;
+                pt) _mt_out="preparação completa do host GitLab (root)" ;;
+                ru) _mt_out="полная настройка узла GitLab (root)" ;;
+                de) _mt_out="vollständige GitLab-Host-Einrichtung (root)" ;;
+                ja) _mt_out="GitLab ホストの完全な準備（root）" ;;
+                ko) _mt_out="GitLab 호스트 전체 준비(root)" ;;
+                nl) _mt_out="volledige GitLab-hostinrichting (root)" ;;
+                el) _mt_out="πλήρης ρύθμιση κεντρικού GitLab (root)" ;;
+                *) _mt_out="full GitLab host setup (root)" ;;
+            esac
+            ;;
+        server_22_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="重新生成外部 Nginx 配置（需要 root）" ;;
+                zh-Hant) _mt_out="重新產生外部 Nginx 設定（需要 root）" ;;
+                es) _mt_out="regenerar la configuración externa de Nginx (root)" ;;
+                ar) _mt_out="إعادة توليد إعداد Nginx الخارجي (root)" ;;
+                fr) _mt_out="régénérer la configuration Nginx externe (root)" ;;
+                pt) _mt_out="gerar de novo a configuração externa do Nginx (root)" ;;
+                ru) _mt_out="заново записать внешнюю конфигурацию Nginx (root)" ;;
+                de) _mt_out="externe Nginx-Konfiguration neu erzeugen (root)" ;;
+                ja) _mt_out="外部 Nginx 設定を作り直す（root）" ;;
+                ko) _mt_out="외부 Nginx 구성을 다시 만듭니다(root)" ;;
+                nl) _mt_out="externe Nginx-configuratie opnieuw maken (root)" ;;
+                el) _mt_out="αναδημιουργία εξωτερικής ρύθμισης Nginx (root)" ;;
+                *) _mt_out="regenerate external Nginx configuration (root)" ;;
+            esac
+            ;;
+        server_23_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="查看或设置 GitLab 的 SSH 主机名（需要 root）" ;;
+                zh-Hant) _mt_out="查看或設定 GitLab 的 SSH 主機名（需要 root）" ;;
+                es) _mt_out="ver o fijar el nombre SSH de GitLab (root)" ;;
+                ar) _mt_out="عرض أو ضبط اسم مضيف SSH لـ GitLab (root)" ;;
+                fr) _mt_out="afficher ou régler le nom SSH GitLab (root)" ;;
+                pt) _mt_out="ver ou definir o hostname SSH do GitLab (root)" ;;
+                ru) _mt_out="показать или задать SSH-имя GitLab (root)" ;;
+                de) _mt_out="GitLab-SSH-Hostname zeigen oder setzen (root)" ;;
+                ja) _mt_out="GitLab の SSH ホスト名を表示または設定する（root）" ;;
+                ko) _mt_out="GitLab SSH 호스트 이름을 보거나 설정합니다(root)" ;;
+                nl) _mt_out="GitLab-SSH-hostnaam tonen of zetten (root)" ;;
+                el) _mt_out="εμφάνιση ή ορισμός του SSH hostname του GitLab (root)" ;;
+                *) _mt_out="show or set the GitLab SSH hostname (root)" ;;
+            esac
+            ;;
+        server_24_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="移除专用的 nginx-adm 与 gitlab-adm 账户（需要 root）" ;;
+                zh-Hant) _mt_out="移除專用的 nginx-adm 與 gitlab-adm 帳戶（需要 root）" ;;
+                es) _mt_out="quitar las cuentas nginx-adm y gitlab-adm (root)" ;;
+                ar) _mt_out="إزالة حسابي nginx-adm و gitlab-adm (root)" ;;
+                fr) _mt_out="retirer les comptes nginx-adm et gitlab-adm (root)" ;;
+                pt) _mt_out="remover as contas nginx-adm e gitlab-adm (root)" ;;
+                ru) _mt_out="удалить учётные записи nginx-adm и gitlab-adm (root)" ;;
+                de) _mt_out="Konten nginx-adm und gitlab-adm entfernen (root)" ;;
+                ja) _mt_out="専用の nginx-adm と gitlab-adm を削除する（root）" ;;
+                ko) _mt_out="전용 nginx-adm 과 gitlab-adm 계정을 제거합니다(root)" ;;
+                nl) _mt_out="accounts nginx-adm en gitlab-adm verwijderen (root)" ;;
+                el) _mt_out="αφαίρεση των λογαριασμών nginx-adm και gitlab-adm (root)" ;;
+                *) _mt_out="remove dedicated nginx-adm and gitlab-adm accounts (root)" ;;
+            esac
+            ;;
+        self_61_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="把这个命令行程序放到 PATH" ;;
+                zh-Hant) _mt_out="把這個命令列程式放到 PATH" ;;
+                es) _mt_out="colocar este CLI en PATH" ;;
+                ar) _mt_out="وضع هذا البرنامج في PATH" ;;
+                fr) _mt_out="placer ce CLI dans PATH" ;;
+                pt) _mt_out="colocar este CLI no PATH" ;;
+                ru) _mt_out="поместить эту программу в PATH" ;;
+                de) _mt_out="dieses CLI in PATH legen" ;;
+                ja) _mt_out="この CLI を PATH に置く" ;;
+                ko) _mt_out="이 CLI를 PATH에 둡니다" ;;
+                nl) _mt_out="deze CLI op PATH plaatsen" ;;
+                el) _mt_out="τοποθέτηση αυτού του CLI στο PATH" ;;
+                *) _mt_out="place this CLI on PATH" ;;
+            esac
+            ;;
+        self_62_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="显示已安装的版本" ;;
+                zh-Hant) _mt_out="顯示已安裝的版本" ;;
+                es) _mt_out="mostrar la versión instalada" ;;
+                ar) _mt_out="عرض الإصدار المثبت" ;;
+                fr) _mt_out="afficher la version installée" ;;
+                pt) _mt_out="mostrar a versão instalada" ;;
+                ru) _mt_out="показать установленную версию" ;;
+                de) _mt_out="installierte Version zeigen" ;;
+                ja) _mt_out="入っている版を表示する" ;;
+                ko) _mt_out="설치된 버전을 표시합니다" ;;
+                nl) _mt_out="geïnstalleerde versie tonen" ;;
+                el) _mt_out="εμφάνιση της εγκατεστημένης έκδοσης" ;;
+                *) _mt_out="show the installed version" ;;
+            esac
+            ;;
+        self_63_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="显示诊断信息" ;;
+                zh-Hant) _mt_out="顯示診斷資訊" ;;
+                es) _mt_out="mostrar diagnósticos" ;;
+                ar) _mt_out="عرض التشخيص" ;;
+                fr) _mt_out="afficher le diagnostic" ;;
+                pt) _mt_out="mostrar o diagnóstico" ;;
+                ru) _mt_out="показать диагностику" ;;
+                de) _mt_out="Diagnose zeigen" ;;
+                ja) _mt_out="診断を表示する" ;;
+                ko) _mt_out="진단 정보를 표시합니다" ;;
+                nl) _mt_out="diagnose tonen" ;;
+                el) _mt_out="εμφάνιση διάγνωσης" ;;
+                *) _mt_out="show diagnostics" ;;
+            esac
+            ;;
+        self_64_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="比较本地版本与远端版本" ;;
+                zh-Hant) _mt_out="比較本地版本與遠端版本" ;;
+                es) _mt_out="comparar la versión local y la remota" ;;
+                ar) _mt_out="مقارنة الإصدار المحلي والبعيد" ;;
+                fr) _mt_out="comparer la version locale et la version distante" ;;
+                pt) _mt_out="comparar a versão local e a remota" ;;
+                ru) _mt_out="сравнить локальную и удалённую версии" ;;
+                de) _mt_out="lokale und entfernte Version vergleichen" ;;
+                ja) _mt_out="手元の版と遠隔の版を比べる" ;;
+                ko) _mt_out="로컬 버전과 원격 버전을 비교합니다" ;;
+                nl) _mt_out="lokale en externe versie vergelijken" ;;
+                el) _mt_out="σύγκριση τοπικής και απομακρυσμένης έκδοσης" ;;
+                *) _mt_out="compare local and remote versions" ;;
+            esac
+            ;;
+        self_65_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="下载这个命令行程序的较新副本" ;;
+                zh-Hant) _mt_out="下載這個命令列程式的較新副本" ;;
+                es) _mt_out="descargar una copia más nueva de este CLI" ;;
+                ar) _mt_out="تنزيل نسخة أحدث من هذا البرنامج" ;;
+                fr) _mt_out="télécharger une copie plus récente de ce CLI" ;;
+                pt) _mt_out="baixar uma cópia mais nova deste CLI" ;;
+                ru) _mt_out="загрузить более новую копию этой программы" ;;
+                de) _mt_out="eine neuere Kopie dieses CLI herunterladen" ;;
+                ja) _mt_out="この CLI の新しいコピーを取り込む" ;;
+                ko) _mt_out="이 CLI의 더 새 사본을 받습니다" ;;
+                nl) _mt_out="een nieuwere kopie van deze CLI downloaden" ;;
+                el) _mt_out="λήψη νεότερου αντιγράφου αυτού του CLI" ;;
+                *) _mt_out="download a newer copy of this CLI" ;;
+            esac
+            ;;
+        self_66_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="从 PATH 移除这个命令行程序" ;;
+                zh-Hant) _mt_out="從 PATH 移除這個命令列程式" ;;
+                es) _mt_out="quitar este CLI de PATH" ;;
+                ar) _mt_out="إزالة هذا البرنامج من PATH" ;;
+                fr) _mt_out="retirer ce CLI de PATH" ;;
+                pt) _mt_out="remover este CLI do PATH" ;;
+                ru) _mt_out="убрать эту программу из PATH" ;;
+                de) _mt_out="dieses CLI aus PATH entfernen" ;;
+                ja) _mt_out="この CLI を PATH から外す" ;;
+                ko) _mt_out="이 CLI를 PATH에서 제거합니다" ;;
+                nl) _mt_out="deze CLI van PATH verwijderen" ;;
+                el) _mt_out="αφαίρεση αυτού του CLI από το PATH" ;;
+                *) _mt_out="remove this CLI from PATH" ;;
+            esac
+            ;;
+        self_67_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="把当前正在运行的脚本复制到 PATH" ;;
+                zh-Hant) _mt_out="把目前正在執行的腳本複製到 PATH" ;;
+                es) _mt_out="copiar este script en ejecución a PATH" ;;
+                ar) _mt_out="نسخ هذا السكربت الجاري إلى PATH" ;;
+                fr) _mt_out="copier ce script en cours vers PATH" ;;
+                pt) _mt_out="copiar este script em execução para PATH" ;;
+                ru) _mt_out="скопировать этот запущенный скрипт в PATH" ;;
+                de) _mt_out="dieses laufende Skript nach PATH kopieren" ;;
+                ja) _mt_out="今動いているスクリプトを PATH にコピーする" ;;
+                ko) _mt_out="지금 실행 중인 스크립트를 PATH에 복사합니다" ;;
+                nl) _mt_out="dit draaiende script naar PATH kopiëren" ;;
+                el) _mt_out="αντιγραφή αυτού του τρέχοντος σεναρίου στο PATH" ;;
+                *) _mt_out="copy this running script onto PATH" ;;
+            esac
+            ;;
+        exit_word)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="离开" ;;
+                zh-Hant) _mt_out="離開" ;;
+                es) _mt_out="Salir" ;;
+                ar) _mt_out="خروج" ;;
+                fr) _mt_out="Quitter" ;;
+                pt) _mt_out="Sair" ;;
+                ru) _mt_out="Выход" ;;
+                de) _mt_out="Beenden" ;;
+                ja) _mt_out="終了" ;;
+                ko) _mt_out="종료" ;;
+                nl) _mt_out="Afsluiten" ;;
+                el) _mt_out="Έξοδος" ;;
+                *) _mt_out="Exit" ;;
+            esac
+            ;;
+        back_word)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="返回" ;;
+                zh-Hant) _mt_out="返回" ;;
+                es) _mt_out="Atrás" ;;
+                ar) _mt_out="رجوع" ;;
+                fr) _mt_out="Retour" ;;
+                pt) _mt_out="Voltar" ;;
+                ru) _mt_out="Назад" ;;
+                de) _mt_out="Zurück" ;;
+                ja) _mt_out="戻る" ;;
+                ko) _mt_out="뒤로" ;;
+                nl) _mt_out="Terug" ;;
+                el) _mt_out="Πίσω" ;;
+                *) _mt_out="Back" ;;
+            esac
+            ;;
+        line_prompt)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="选择：" ;;
+                zh-Hant) _mt_out="選擇：" ;;
+                es) _mt_out="Elección: " ;;
+                ar) _mt_out="الاختيار: " ;;
+                fr) _mt_out="Choix : " ;;
+                pt) _mt_out="Escolha: " ;;
+                ru) _mt_out="Выбор: " ;;
+                de) _mt_out="Auswahl: " ;;
+                ja) _mt_out="選択: " ;;
+                ko) _mt_out="선택: " ;;
+                nl) _mt_out="Keuze: " ;;
+                el) _mt_out="Επιλογή: " ;;
+                *) _mt_out="Choice: " ;;
+            esac
+            ;;
+        unknown)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="未知选择：${_mt_extra}。下一步：请选择本列表中的编号。" ;;
+                zh-Hant) _mt_out="未知選擇：${_mt_extra}。下一步：請選擇本清單中的編號。" ;;
+                es) _mt_out="Elección desconocida: ${_mt_extra}. Siguiente: elija un número de esta lista." ;;
+                ar) _mt_out="اختيار غير معروف: ${_mt_extra}. التالي: اختر رقما من هذه القائمة." ;;
+                fr) _mt_out="Choix inconnu : ${_mt_extra}. Suite : choisissez un numéro de cette liste." ;;
+                pt) _mt_out="Escolha desconhecida: ${_mt_extra}. A seguir: escolha um número desta lista." ;;
+                ru) _mt_out="Неизвестный выбор: ${_mt_extra}. Дальше: выберите номер из этого списка." ;;
+                de) _mt_out="Unbekannte Auswahl: ${_mt_extra}. Weiter: wählen Sie eine Nummer aus dieser Liste." ;;
+                ja) _mt_out="不明な選択: ${_mt_extra}。次: この一覧の番号を選んでください。" ;;
+                ko) _mt_out="알 수 없는 선택: ${_mt_extra}. 다음: 이 목록의 번호를 고르세요." ;;
+                nl) _mt_out="Onbekende keuze: ${_mt_extra}. Volgende: kies een nummer uit deze lijst." ;;
+                el) _mt_out="Άγνωστη επιλογή: ${_mt_extra}. Επόμενο: διαλέξτε έναν αριθμό από αυτή τη λίστα." ;;
+                *) _mt_out="Unknown choice: ${_mt_extra}. Next: pick a number on this list." ;;
+            esac
+            ;;
+        hidden_server)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="非 root 在 ${_mt_extra} 上不能进行 GitLab 主机安装。" ;;
+                zh-Hant) _mt_out="非 root 在 ${_mt_extra} 上不能進行 GitLab 主機安裝。" ;;
+                es) _mt_out="La preparación del host GitLab no está disponible sin root en ${_mt_extra}." ;;
+                ar) _mt_out="إعداد مضيف GitLab غير متاح لغير root في ${_mt_extra}." ;;
+                fr) _mt_out="La préparation de l'hôte GitLab n'est pas disponible hors root sur ${_mt_extra}." ;;
+                pt) _mt_out="A preparação do host GitLab não está disponível sem root em ${_mt_extra}." ;;
+                ru) _mt_out="Настройка узла GitLab недоступна без root в ${_mt_extra}." ;;
+                de) _mt_out="GitLab-Host-Einrichtung ist ohne root auf ${_mt_extra} nicht verfügbar." ;;
+                ja) _mt_out="root 以外は ${_mt_extra} で GitLab ホストの準備ができません。" ;;
+                ko) _mt_out="root가 아니면 ${_mt_extra} 에서 GitLab 호스트를 준비할 수 없습니다." ;;
+                nl) _mt_out="GitLab-hostinrichting is zonder root op ${_mt_extra} niet beschikbaar." ;;
+                el) _mt_out="Η ρύθμιση κεντρικού GitLab δεν είναι διαθέσιμη χωρίς root στο ${_mt_extra}." ;;
+                *) _mt_out="GitLab host setup is not available for non-root in ${_mt_extra}." ;;
+            esac
+            ;;
+        lang_saved)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="语言已保存。" ;;
+                zh-Hant) _mt_out="語言已保存。" ;;
+                es) _mt_out="Idioma guardado." ;;
+                ar) _mt_out="تم حفظ اللغة." ;;
+                fr) _mt_out="Langue enregistrée." ;;
+                pt) _mt_out="Idioma salvo." ;;
+                ru) _mt_out="Язык сохранён." ;;
+                de) _mt_out="Sprache gespeichert." ;;
+                ja) _mt_out="言語を保存しました。" ;;
+                ko) _mt_out="언어를 저장했습니다." ;;
+                nl) _mt_out="Taal opgeslagen." ;;
+                el) _mt_out="Η γλώσσα αποθηκεύτηκε." ;;
+                *) _mt_out="Language saved." ;;
+            esac
+            ;;
+        lang_save_fail)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="无法保存语言。下一步：请确认持久化文件夹可写。" ;;
+                zh-Hant) _mt_out="無法保存語言。下一步：請確認持久化資料夾可寫。" ;;
+                es) _mt_out="No se pudo guardar el idioma. Siguiente: compruebe que la carpeta de persistencia admite escritura." ;;
+                ar) _mt_out="تعذر حفظ اللغة. التالي: تحقق أن مجلد الاستمرارية قابل للكتابة." ;;
+                fr) _mt_out="Impossible d'enregistrer la langue. Suite : vérifiez que le dossier de persistance est inscriptible." ;;
+                pt) _mt_out="Não foi possível salvar o idioma. A seguir: verifique se a pasta de persistência aceita escrita." ;;
+                ru) _mt_out="Не удалось сохранить язык. Дальше: проверьте, что папка постоянного хранения доступна для записи." ;;
+                de) _mt_out="Sprache konnte nicht gespeichert werden. Weiter: prüfen Sie, ob der Persistenzordner beschreibbar ist." ;;
+                ja) _mt_out="言語を保存できませんでした。次: 永続フォルダが書き込めるか確認してください。" ;;
+                ko) _mt_out="언어를 저장하지 못했습니다. 다음: 영속 폴더에 쓸 수 있는지 확인하세요." ;;
+                nl) _mt_out="De taal kon niet worden opgeslagen. Volgende: controleer of de persistentiemap schrijfbaar is." ;;
+                el) _mt_out="Αποτυχία αποθήκευσης γλώσσας. Επόμενο: ελέγξτε ότι ο φάκελος μόνιμης αποθήκευσης δέχεται εγγραφή." ;;
+                *) _mt_out="Could not save the language. Next: check that the persistence folder is writable." ;;
+            esac
+            ;;
+        lang_row_long)
+            case "${_mt_lang}" in
+                zh-Hans) _mt_out="用这种语言显示菜单" ;;
+                zh-Hant) _mt_out="用這種語言顯示選單" ;;
+                es) _mt_out="usar este idioma para el menú" ;;
+                ar) _mt_out="استخدم هذه اللغة للقائمة" ;;
+                fr) _mt_out="utiliser cette langue pour le menu" ;;
+                pt) _mt_out="usar este idioma no menu" ;;
+                ru) _mt_out="использовать этот язык для меню" ;;
+                de) _mt_out="diese Sprache für das Menü verwenden" ;;
+                ja) _mt_out="メニューをこの言語にする" ;;
+                ko) _mt_out="메뉴에 이 언어를 사용합니다" ;;
+                nl) _mt_out="deze taal voor het menu gebruiken" ;;
+                el) _mt_out="χρήση αυτής της γλώσσας στο μενού" ;;
+                *) _mt_out="use this language for the menu" ;;
+            esac
+            ;;
+    esac
+    printf '%s\n' "${_mt_out}"
+    unset _mt_key _mt_extra _mt_lang _mt_out
+}
+
+
+# =============================================================================
+# app_lang_load() / app_lang_save() - Menu language in the persistence folder
+# =============================================================================
+# GENERAL PURPOSE:
+# Load and save one language code. File: ${PERSISTENT_STORAGE_DIR}/language
+# mode 0600. GITLAB_NGINX_LANG overrides the file for this run.
+#
+# ALIGNMENT: requirement-shell-cli-default-interaction.md
+#            requirement-shell-cli-storage.md
+# Last updated: 2026-11-27
+# =============================================================================
+app_lang_load() {
+    APP_LANG=en
+    if [ -z "${PERSISTENT_STORAGE_DIR:-}" ]; then
+        PERSISTENT_STORAGE_DIR=$(util_resolve_persistent_storage)
+        export PERSISTENT_STORAGE_DIR
+    fi
+    _ll_path="${PERSISTENT_STORAGE_DIR}/language"
+    if [ -f "${_ll_path}" ]; then
+        _ll_line=$(head -n 1 "${_ll_path}" 2>/dev/null || true)
+        _ll_line=$(printf '%s' "${_ll_line}" | tr -d '\r')
+        case "${_ll_line}" in
+            en|zh-Hans|zh-Hant|es|ar|fr|pt|ru|de|ja|ko|nl|el) APP_LANG="${_ll_line}" ;;
+        esac
+    fi
+    case "${GITLAB_NGINX_LANG-}" in
+        en|zh-Hans|zh-Hant|es|ar|fr|pt|ru|de|ja|ko|nl|el) APP_LANG="${GITLAB_NGINX_LANG}" ;;
+    esac
+    export APP_LANG
+    unset _ll_path _ll_line
+}
+
+app_lang_save() {
+    _ls_code=${1-}
+    case "${_ls_code}" in
+        en|zh-Hans|zh-Hant|es|ar|fr|pt|ru|de|ja|ko|nl|el) ;;
+        *)
+            unset _ls_code
+            return 1
+            ;;
+    esac
+    if [ -z "${PERSISTENT_STORAGE_DIR:-}" ]; then
+        PERSISTENT_STORAGE_DIR=$(util_resolve_persistent_storage)
+        export PERSISTENT_STORAGE_DIR
+    fi
+    _ls_path="${PERSISTENT_STORAGE_DIR}/language"
+    if ! printf '%s\n' "${_ls_code}" > "${_ls_path}"; then
+        unset _ls_code _ls_path
+        return 1
+    fi
+    chmod 0600 "${_ls_path}" 2>/dev/null || true
+    APP_LANG="${_ls_code}"
+    export APP_LANG
+    unset _ls_code _ls_path
+    return 0
+}
+
+# =============================================================================
+# app_store_uname_word() - Accept one --uname-s / --uname-a operand
+# =============================================================================
+# The operand is data. This function does not eval it or pass it to sh -c.
+# Missing, empty, and dash-leading operands die with Next:.
+# =============================================================================
+app_store_uname_word() {
+    _su_flag=${1-}
+    _su_word=${2-}
+    _su_have=${3:-0}
+    if [ "${_su_have}" -eq 0 ]; then
+        out_die "${_su_flag} needs one host line that does not start with -. Next: pass that line as the next field."
+    fi
+    case "${_su_word}" in
+        ""|-*)
+            out_die "${_su_flag} needs one host line that does not start with -. Next: pass that line as the next field."
+            ;;
+    esac
+    if [ "${_su_flag}" = "--uname-s" ]; then
+        GN_UNAME_S=${_su_word}
+        export GN_UNAME_S
+    else
+        GN_UNAME_A=${_su_word}
+        export GN_UNAME_A
+    fi
+    unset _su_flag _su_word _su_have
+}
+
+# Scan argv before storage resolution. Sets JSON when --json appears as a flag.
+# A dash-leading token after --uname-s / --uname-a is an operand, not a flag.
+# Does not change the caller's positional parameters.
+app_take_uname_overlays() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json)
+                JSON=1
+                QUIET=1
+                shift
+                ;;
+            --uname-s|--uname-a)
+                _ov_flag=$1
+                shift
+                if [ $# -eq 0 ]; then
+                    app_store_uname_word "${_ov_flag}" "" 0
+                fi
+                app_store_uname_word "${_ov_flag}" "$1" 1
+                shift
+                unset _ov_flag
+                ;;
+            *)
+                shift
+                ;;
+        esac
+    done
+}
+
+# =============================================================================
+# Numbered menu (TTY). Front rows: 1 client, 2 server, 6 self, 7 language, 9 Exit.
+# 3, 4, 5, and 8 are not rows. 70 and 84-89 stay unprinted.
+# Invalid choice reprints the current board. 0 / empty / EOF is Back on a submenu.
+# On the front board, empty / 9 / exit leaves. A finished leaf returns to the front.
+# =============================================================================
+app_menu_warn_unknown() {
+    out_warn "$(app_menu_text unknown "${1-}")"
+}
+
+app_cmd_menu_client() {
+    while true; do
+        out_info "$(util_app_ident) — $(app_menu_text cat_client)"
+        out_menu_choice "11" "domains" "$(app_menu_text client_11_long)"
+        out_menu_choice "12" "email" "$(app_menu_text client_12_long)"
+        out_menu_choice "0" "$(app_menu_text back_word)" ""
+        out_msg_n "$(app_menu_text line_prompt)"
+        _choice=""
+        if ! read -r _choice; then
+            unset _choice
+            return 0
+        fi
+        case "${_choice}" in
+            11|domains)
+                show_domains || true
+                unset _choice
+                return 0
+                ;;
+            12|email)
+                show_email || true
+                unset _choice
+                return 0
+                ;;
+            0|q|"")
+                unset _choice
+                return 0
+                ;;
+            *)
+                app_menu_warn_unknown "${_choice}"
+                ;;
+        esac
+    done
+}
+
+app_cmd_menu_server() {
+    _show_host=0
+    if gln_is_root; then
+        _show_host=1
+    fi
+    while true; do
+        out_info "$(util_app_ident) — $(app_menu_text cat_server)"
+        if [ "${_show_host}" -eq 0 ]; then
+            out_info "$(app_menu_text hidden_server "$(util_os_name)")"
+        else
+            out_menu_choice "21" "run" "$(app_menu_text server_21_long)"
+            out_menu_choice "22" "nginx-conf" "$(app_menu_text server_22_long)"
+            out_menu_choice "23" "ssh-hostname" "$(app_menu_text server_23_long)"
+            out_menu_choice "24" "remove-lpu" "$(app_menu_text server_24_long)"
+        fi
+        out_menu_choice "0" "$(app_menu_text back_word)" ""
+        out_msg_n "$(app_menu_text line_prompt)"
+        _choice=""
+        if ! read -r _choice; then
+            unset _choice _show_host
+            return 0
+        fi
+        case "${_choice}" in
+            21|run|setup)
+                if [ "${_show_host}" -eq 1 ]; then
+                    if [ "${TTY:-0}" -eq 1 ]; then
+                        run_interactive_setup || true
+                    else
+                        run_non_interactive_setup || true
+                    fi
+                    unset _choice _show_host
+                    return 0
+                fi
+                app_menu_warn_unknown "${_choice}"
+                ;;
+            22|nginx-conf)
+                if [ "${_show_host}" -eq 1 ]; then
+                    check_root
+                    domains=$(load_existing_domains)
+                    [ -z "$domains" ] && die "No domains found. Run full setup first (sudo ${APP_NAME} run)."
+                    main_domain=$(get_main_domain_from_file "$domains")
+                    [ -z "$main_domain" ] && die "Could not determine main domain."
+                    backup_nginx_sites_configs
+                    deploy_domain_nginx_configs "$domains" "$main_domain"
+                    info "Nginx configs regenerated using main domain: ${main_domain}"
+                    unset _choice _show_host
+                    return 0
+                fi
+                app_menu_warn_unknown "${_choice}"
+                ;;
+            23|ssh-hostname)
+                if [ "${_show_host}" -eq 1 ]; then
+                    check_root
+                    ssh_hostname=$(get_or_set_gitlab_ssh_hostname)
+                    if [ "${JSON}" -eq 1 ]; then
+                        domains=$(load_existing_domains)
+                        main_domain=$(get_main_domain_from_file "$domains")
+                        out_json "success" "" "ssh_hostname" "$ssh_hostname" "main_domain" "${main_domain}"
+                    else
+                        success "GitLab SSH hostname: ${ssh_hostname}"
+                    fi
+                    unset _choice _show_host
+                    return 0
+                fi
+                app_menu_warn_unknown "${_choice}"
+                ;;
+            24|remove-lpu)
+                if [ "${_show_host}" -eq 1 ]; then
+                    remove_least_privilege_operators || true
+                    unset _choice _show_host
+                    return 0
+                fi
+                app_menu_warn_unknown "${_choice}"
+                ;;
+            0|q|"")
+                unset _choice _show_host
+                return 0
+                ;;
+            *)
+                app_menu_warn_unknown "${_choice}"
+                ;;
+        esac
+    done
+}
+
+app_cmd_menu_self() {
+    while true; do
+        out_info "$(util_app_ident) — $(app_menu_text cat_self)"
+        out_menu_choice "61" "install" "$(app_menu_text self_61_long)"
+        out_menu_choice "62" "version" "$(app_menu_text self_62_long)"
+        out_menu_choice "63" "about" "$(app_menu_text self_63_long)"
+        out_menu_choice "64" "version-check" "$(app_menu_text self_64_long)"
+        out_menu_choice "65" "self-update" "$(app_menu_text self_65_long)"
+        out_menu_choice "66" "self-uninstall" "$(app_menu_text self_66_long)"
+        out_menu_choice "67" "self-install" "$(app_menu_text self_67_long)"
+        out_menu_choice "0" "$(app_menu_text back_word)" ""
+        out_msg_n "$(app_menu_text line_prompt)"
+        _choice=""
+        if ! read -r _choice; then
+            unset _choice
+            return 0
+        fi
+        case "${_choice}" in
+            61|install)
+                inst_perform_install || true
+                unset _choice
+                return 0
+                ;;
+            62|version)
+                app_version || true
+                unset _choice
+                return 0
+                ;;
+            63|about)
+                app_about || true
+                unset _choice
+                return 0
+                ;;
+            64|version-check)
+                ver_check || true
+                unset _choice
+                return 0
+                ;;
+            65|self-update)
+                inst_self_update || true
+                unset _choice
+                return 0
+                ;;
+            66|self-uninstall)
+                inst_self_uninstall || true
+                unset _choice
+                return 0
+                ;;
+            67|self-install)
+                inst_self_install || true
+                unset _choice
+                return 0
+                ;;
+            0|q|"")
+                unset _choice
+                return 0
+                ;;
+            *)
+                app_menu_warn_unknown "${_choice}"
+                ;;
+        esac
+    done
+}
+
+app_cmd_menu_language() {
+    while true; do
+        out_info "$(util_app_ident) — $(app_menu_text cat_language)"
+        out_menu_choice "71" "English" "$(app_menu_text lang_row_long)"
+        out_menu_choice "72" "简体中文" "$(app_menu_text lang_row_long)"
+        out_menu_choice "73" "繁體中文" "$(app_menu_text lang_row_long)"
+        out_menu_choice "74" "Español" "$(app_menu_text lang_row_long)"
+        out_menu_choice "75" "العربية" "$(app_menu_text lang_row_long)"
+        out_menu_choice "76" "Français" "$(app_menu_text lang_row_long)"
+        out_menu_choice "77" "Português" "$(app_menu_text lang_row_long)"
+        out_menu_choice "78" "Русский" "$(app_menu_text lang_row_long)"
+        out_menu_choice "79" "Deutsch" "$(app_menu_text lang_row_long)"
+        out_menu_choice "80" "日本語" "$(app_menu_text lang_row_long)"
+        out_menu_choice "81" "한국어" "$(app_menu_text lang_row_long)"
+        out_menu_choice "82" "Nederlands" "$(app_menu_text lang_row_long)"
+        out_menu_choice "83" "Ελληνικά" "$(app_menu_text lang_row_long)"
+        out_menu_choice "0" "$(app_menu_text back_word)" ""
+        out_msg_n "$(app_menu_text line_prompt)"
+        _choice=""
+        if ! read -r _choice; then
+            unset _choice
+            return 0
+        fi
+        _lang_pick=""
+        case "${_choice}" in
+            71|english|en|English) _lang_pick=en ;;
+            72|simplified-chinese|zh-hans|zh-Hans|简体中文) _lang_pick=zh-Hans ;;
+            73|traditional-chinese|zh-hant|zh-Hant|繁體中文) _lang_pick=zh-Hant ;;
+            74|spanish|es|Español|español) _lang_pick=es ;;
+            75|arabic|ar|العربية) _lang_pick=ar ;;
+            76|french|fr|Français|français) _lang_pick=fr ;;
+            77|portuguese|pt|Português|português|portugues) _lang_pick=pt ;;
+            78|russian|ru|Русский|русский) _lang_pick=ru ;;
+            79|german|de|Deutsch|deutsch) _lang_pick=de ;;
+            80|japanese|ja|日本語) _lang_pick=ja ;;
+            81|korean|ko|한국어) _lang_pick=ko ;;
+            82|dutch|nl|Nederlands|nederlands) _lang_pick=nl ;;
+            83|greek|el|Ελληνικά|ελληνικά) _lang_pick=el ;;
+            0|q|"")
+                unset _choice _lang_pick
+                return 0
+                ;;
+            *)
+                app_menu_warn_unknown "${_choice}"
+                continue
+                ;;
+        esac
+        if [ -n "${_lang_pick}" ]; then
+            if app_lang_save "${_lang_pick}"; then
+                out_info "$(app_menu_text lang_saved)"
+            else
+                out_warn "$(app_menu_text lang_save_fail)"
+            fi
+        fi
+        unset _choice _lang_pick
+        return 0
+    done
+}
+
+app_cmd_menu() {
+    if [ "${JSON:-0}" -eq 1 ] || [ "${QUIET:-0}" -eq 1 ] || [ "${TTY:-0}" -ne 1 ]; then
+        out_die "This menu needs a terminal. Next: run a named command, for example: ${APP_NAME} version"
+    fi
+    while true; do
+        out_info "$(util_app_ident) — $(app_menu_text short_desc)"
+        out_menu_choice "1" "$(app_menu_text cat_client)" "$(app_menu_text front_client_long)"
+        out_menu_choice "2" "$(app_menu_text cat_server)" "$(app_menu_text front_server_long)"
+        out_menu_choice "6" "$(app_menu_text cat_self)" "$(app_menu_text front_self_long)"
+        out_menu_choice "7" "$(app_menu_text cat_language)" "$(app_menu_text front_language_long)"
+        out_menu_choice "9" "$(app_menu_text exit_word)" ""
+        out_msg_n "$(app_menu_text line_prompt)"
+        _choice=""
+        if ! read -r _choice; then
+            unset _choice
+            return 0
+        fi
+        case "${_choice}" in
+            1|client-side|用戶端|客户端|cliente|client|Client|クライアント|클라이언트|عميل|клиент|πελάτης)
+                app_cmd_menu_client
+                continue
+                ;;
+            2|server-side|伺服器端|服务器端|servidor|serveur|Server|server|サーバー|서버|خادم|сервер|διακομιστής)
+                app_cmd_menu_server
+                continue
+                ;;
+            6|self-management|自我管理|autogestión|autogestão|autogestion|Selbstverwaltung|selbstverwaltung|自己管理|자기관리|إدارة-ذاتية|самоуправление|zelfbeheer|αυτοδιαχείριση)
+                app_cmd_menu_self
+                continue
+                ;;
+            7|language|語言|语言|idioma|langue|Sprache|sprache|言語|언어|لغة|язык|taal|γλώσσα)
+                app_cmd_menu_language
+                continue
+                ;;
+            9|exit|"")
+                unset _choice
+                return 0
+                ;;
+            *)
+                app_menu_warn_unknown "${_choice}"
+                continue
+                ;;
+        esac
+    done
+}
+
+# Empty argv, or flags with no command token.
+# TTY and not quiet/json: numbered menu.
+# Otherwise Type O install-ensure (pipe, quiet, json).
+app_dispatch_empty() {
+    if [ "${JSON:-0}" -eq 1 ] || [ "${QUIET:-0}" -eq 1 ]; then
+        inst_perform_install
+        exit $?
+    fi
+    if [ "${TTY:-0}" -eq 1 ]; then
+        app_cmd_menu
+        return 0
+    fi
+    if inst_is_installed; then
+        inst_perform_install
+        exit $?
+    fi
+    inst_maybe_install
+    exit $?
+}
+
+# =============================================================================
 # app_about() - Diagnostics (Type 0 + gitlab-nginx domain)
 # =============================================================================
 app_about() {
     : "${APP_NAME:=gitlab-nginx}"
-    : "${VERSION:=2.5.4}"
+    : "${VERSION:=2.6.0}"
     : "${JSON:=0}"
     : "${QUIET:=0}"
     : "${HOME:=/tmp}"
@@ -5830,7 +7018,9 @@ app_about() {
             "domain_count" "${domain_count}" \
             "main_domain" "${main_domain}" \
             "email" "${email_cfg}" \
-            "domain" "gitlab-nginx"
+            "domain" "gitlab-nginx" \
+            "host_kernel" "$(util_uname -s 2>/dev/null || true)" \
+            "host_uname" "$(util_uname -a 2>/dev/null || true)"
         return 0
     fi
 
@@ -5841,6 +7031,7 @@ app_about() {
     out_plain "Local version:  ${local_ver}"
     out_plain "Shell:          ${shell_name}"
     out_plain "User:           ${USERNAME}"
+    out_plain "Host kernel:    $(util_uname -s 2>/dev/null || true)"
     out_plain "Channel:        ${SCRIPT_URL}"
     out_info "Cache folder used: ${EFFECTIVE_STORAGE_DIR}"
     out_info "Cache folder (preferred): ${_cache_preferred}"
@@ -5868,7 +7059,7 @@ app_about() {
 
 app_version() {
     : "${APP_NAME:=gitlab-nginx}"
-    : "${VERSION:=2.5.4}"
+    : "${VERSION:=2.6.0}"
     : "${JSON:=0}"
     if [ "${JSON}" -eq 1 ]; then
         out_json "version" "" "app" "${APP_NAME}" "version" "${VERSION}"
@@ -5887,7 +7078,7 @@ app_help() {
     if [ "${JSON}" -eq 1 ]; then
         out_json "success" "Help text available in human-readable mode. Run without --json." \
             "command" "help" \
-            "note" "Use --json with version, about, version-check, install, self-update, self-uninstall, domains, email, ssh-hostname, nginx-conf, run, setup, remove-lpu."
+            "note" "Use --json with version, about, version-check, install, self-install, self-update, self-uninstall, domains, email, ssh-hostname, nginx-conf, run, setup, remove-lpu. Test-purpose switches: --uname-s, --uname-a."
         return 0
     fi
     if [ "${QUIET}" -eq 1 ]; then
@@ -5920,7 +7111,16 @@ app_help() {
     out_plain "  version-check        Compare local vs remote version (needs SCRIPT_URL)"
     out_plain "  self-update          Update ${APP_NAME} to a newer remote version"
     out_plain "  self-uninstall       Remove ${APP_NAME} (safe PATH cleanup)"
+    out_plain "  self-install         Place this CLI only (copy the running script, or download)"
     out_plain "  help                 Show this help"
+    out_empty_line
+    out_info "Menu (needs a terminal):"
+    out_plain "  menu                 Open the numbered menu"
+    out_plain "  main                 Same as menu"
+    out_empty_line
+    out_info "Test-purpose:"
+    out_plain "  --uname-s WORD       Host kernel line for this run (test overlay)"
+    out_plain "  --uname-a WORD       Host uname line for this run (test overlay)"
     out_empty_line
     out_info "Global Options:"
     out_plain "  --quiet, -q          Suppress info/success (errors and warnings still shown)"
@@ -5949,7 +7149,7 @@ app_help() {
 # app_main() - Type 0 + gitlab-nginx domain dispatcher
 # =============================================================================
 app_main() {
-    : "${COMMAND:=help}"
+    : "${COMMAND:=}"
     : "${QUIET:=0}"
     : "${JSON:=0}"
     : "${DEBUG:=0}"
@@ -5957,28 +7157,20 @@ app_main() {
     : "${FORCE_REINSTALL:=0}"
     : "${USE_CLOUDFLARE:=1}"
     : "${LPU_REMOVE_TARGET:=all}"
+    COMMAND=""
 
     : "${USERNAME:=unknown}"
     : "${HOME:=/tmp}"
+    # Overlays and --json before storage, so a bad operand dies in JSON when
+    # --json already appeared, and so util_uname is set before any host read.
+    app_take_uname_overlays "$@"
+
     EFFECTIVE_STORAGE_DIR=$(util_resolve_storage)
     STORAGE_DIR=$(util_fallback_cache_dir)
     PERSISTENT_STORAGE_DIR=$(util_resolve_persistent_storage)
     export EFFECTIVE_STORAGE_DIR STORAGE_DIR PERSISTENT_STORAGE_DIR
     export TMPDIR="${EFFECTIVE_STORAGE_DIR}"
-
-    # Type O empty argv = install-ensure (not domain run)
-    if [ $# -eq 0 ]; then
-        if [ "${JSON}" -eq 1 ] || [ "${QUIET}" -eq 1 ]; then
-            inst_perform_install
-            exit $?
-        elif inst_is_installed; then
-            inst_perform_install
-            exit $?
-        else
-            inst_maybe_install
-            exit $?
-        fi
-    fi
+    app_lang_load
 
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -5987,7 +7179,16 @@ app_main() {
             --debug)    DEBUG=1 ;;
             --force|--reset|--reinstall) FORCE=1; FORCE_REINSTALL=1 ;;
             --no-cloudflare) USE_CLOUDFLARE=0 ;;
-            version|about|help|version-check|self-update|self-uninstall|install)
+            --uname-s|--uname-a)
+                _ov_flag=$1
+                shift
+                if [ $# -eq 0 ]; then
+                    app_store_uname_word "${_ov_flag}" "" 0
+                fi
+                app_store_uname_word "${_ov_flag}" "$1" 1
+                unset _ov_flag
+                ;;
+            version|about|help|version-check|self-update|self-uninstall|install|self-install|menu|main)
                 COMMAND="$1"
                 ;;
             run|setup|domains|email|ssh-hostname|nginx-conf)
@@ -6008,15 +7209,20 @@ app_main() {
                 if [ "${COMMAND}" = "remove-lpu" ]; then
                     LPU_REMOVE_TARGET="$1"
                 else
-                    out_die "Unknown command or flag: $1. See '${APP_NAME} help'."
+                    out_die "Unknown command or flag: $1. Next: run '${APP_NAME} help'."
                 fi
                 ;;
             *)
-                out_die "Unknown command or flag: $1. See '${APP_NAME} help'."
+                out_die "Unknown command or flag: $1. Next: run '${APP_NAME} help'."
                 ;;
         esac
         shift
     done
+
+    if [ -z "${COMMAND}" ]; then
+        app_dispatch_empty
+        return $?
+    fi
 
     out_debug "dispatch command=${COMMAND} quiet=${QUIET} json=${JSON} force=${FORCE} cloudflare=${USE_CLOUDFLARE} lpu_target=${LPU_REMOVE_TARGET}"
 
@@ -6027,8 +7233,14 @@ app_main() {
         self-update) inst_self_update ;;
         self-uninstall) inst_self_uninstall ;;
         install) inst_perform_install ;;
+        self-install) inst_self_install ;;
+        menu|main)
+            if [ "${JSON:-0}" -eq 1 ] || [ "${QUIET:-0}" -eq 1 ] || [ "${TTY:-0}" -ne 1 ]; then
+                out_die "This menu needs a terminal. Next: run a named command, for example: ${APP_NAME} version"
+            fi
+            app_cmd_menu
+            ;;
         run|setup)
-            # Domain full setup — root required
             if [ "${TTY:-0}" -eq 1 ]; then
                 run_interactive_setup
             else
@@ -6061,7 +7273,10 @@ app_main() {
         remove-lpu)
             remove_least_privilege_operators
             ;;
-        help|*) app_help ;;
+        help) app_help ;;
+        *)
+            out_die "Unknown command or flag: ${COMMAND}. Next: run '${APP_NAME} help'."
+            ;;
     esac
 }
 

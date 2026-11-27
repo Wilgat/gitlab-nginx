@@ -1,5 +1,5 @@
 **file**: docs/requirements/requirement-shell-self-management.md  
-**Status**: Active (Version 1.0.0)  
+**Status**: Active (Version 1.1.0)  
 **Philosophy**: CIAO / CIAO-Lite (Caution • Intentional • Anti-fragile • Over-engineered)
 
 ## 1. Purpose
@@ -8,14 +8,14 @@ This requirement is the **project Single Source of Truth** for **CLI self-manage
 
 It defines lifecycle capabilities and safety rules for this shell project’s self-management commands.
 
-**Scope:** Lifecycle capabilities and safety rules for `version-check`, `self-update`, `self-uninstall`, and `about` (plus reuse of install primitives).  
+**Scope:** Lifecycle capabilities and safety rules for `version-check`, `self-update`, `self-uninstall`, `self-install`, and `about` (plus reuse of install primitives).  
 **Out of scope (cited, not re-owned):** Full CLI dispatcher catalog (`requirement-shell-cli-interface.md`); pure re-run matrix (`requirement-shell-idempotency.md`); full online-install algorithm depth; Type 1 host bootstrap / Type 2 system-user app ops.
 
 **Must not confuse with:** OS package managers, domain product start/stop ops, dedicated system-user policy, or non-CLI “self-management.”
 
 ### 1.1 Human-facing
 
-**In one sentence:** You can check, update, or remove **this program file** yourself — that does not install or uninstall GitLab.
+**In one sentence:** You can check, update, copy, or remove **this program file** yourself — that does not install or uninstall GitLab.
 
 | Box | Meaning | Example |
 |-----|---------|---------|
@@ -25,7 +25,7 @@ It defines lifecycle capabilities and safety rules for this shell project’s se
 
 | Includes | Excludes |
 |----------|----------|
-| `version-check`, `self-update`, `self-uninstall`, `about` | `apt remove gitlab-ce` |
+| `version-check`, `self-update`, `self-uninstall`, `self-install`, `about` | `apt remove gitlab-ce` |
 | Reuse of install primitives | Empty argv = help |
 
 | Surface | What you open | What for |
@@ -36,6 +36,7 @@ It defines lifecycle capabilities and safety rules for this shell project’s se
 | You do… | What it means | What you type |
 |---------|---------------|---------------|
 | Update the CLI | Fetches the channel, verifies digest, replaces the installed binary. GitLab on the host stays. | `gitlab-nginx self-update` |
+| Copy this script onto PATH | When the running file is readable, copy it. No download. | `gitlab-nginx self-install` |
 
 ---
 
@@ -51,8 +52,19 @@ User-facing names **MUST** be stable unless this requirement is explicitly revis
 | `self-update` | Update the installed CLI to a newer trusted release | `--force` (reinstall / allow policy-gated non-default paths) |
 | `self-uninstall` | Remove the managed CLI binary and clean PATH **only when safe** | `--force` (skip interactive confirm when designed) |
 | `about` | Diagnostics and version / install context | `--quiet`, `--json` |
+| `self-install` | Place **this CLI only** | `--force` (replace when already installed) |
+
+`install` (menu row **61**) stays `inst_perform_install`. `self-install` (menu row **67** and the verb) is this section. `run` is not a self-management row.
 
 Shell implementation **SHOULD** use `inst_*` helpers for install/lifecycle and `app_*` for help/about/dispatch; **MUST NOT** bury binary lifecycle under domain product prefixes without a specialized requirement.
+
+### 2.1.1 `self-install` (normative)
+
+1. Already installed and `FORCE_REINSTALL=0` → success no-op (`already installed`), exit 0. Same messages as the install no-op.  
+2. When `$0` is a readable regular file, copy it to the privilege-correct dest. **MUST NOT** download on that path. Dest mode **0755** when root (`GLOBAL_BIN`), **0700** otherwise (`USER_BIN`). Then `path_add_shell`. Human success includes `no download`.  
+3. When `$0` is not a readable file (`curl | sh` often has `$0` as `-` or `sh`), fall through to `inst_perform_install`, then chmod the dest to the same mode.  
+4. **MUST NOT** rewrite `inst_perform_install`. **MUST NOT** run the GitLab payload.  
+5. `--json` uses `out_json` / `out_json_error`. Failures are non-zero.
 
 Related Type 0 commands (`version`, `install`, `help`) are owned by `requirement-shell-cli-interface.md` but **MUST** stay consistent with this lifecycle model.
 
@@ -123,7 +135,7 @@ Root may write global install path; non-root uses user path. Do not assume root 
 |------|------------------------|
 | **Product / binary** | `gitlab-nginx` (`APP_NAME`) |
 | **Implementation file** | Repo root `./gitlab-nginx` |
-| **Dispatcher** | `app_main` routes `version-check` → `ver_check`; `self-update` → `inst_self_update`; `self-uninstall` → `inst_self_uninstall`; `about` → `app_about` |
+| **Dispatcher** | `app_main` routes `version-check` → `ver_check`; `self-update` → `inst_self_update`; `self-uninstall` → `inst_self_uninstall`; `self-install` → `inst_self_install`; `about` → `app_about` |
 | **Install orchestrator SSOT** | `inst_perform_install` (+ prepare / download with or without checksum / atomic install) |
 | **Version compare** | `ver_gt` (pure POSIX); local version via `inst_get_version` |
 | **Install presence** | `inst_is_installed` |
@@ -136,7 +148,8 @@ Root may write global install path; non-root uses user path. Do not assume root 
 | **Uninstall steps** | `inst_self_uninstall_determine_bin` → `inst_self_uninstall_confirm_and_remove` → `inst_self_uninstall_cleanup_path` |
 | **PATH ensure** | `path_add_shell` / bash / zsh / fish helpers on user install |
 | **Privilege** | Type 0 only for self-management surface; no dedicated system user |
-| **Version SSOT** | `VERSION` hard-assign in script config block (`VERSION="2.5.4"`) |
+| **Version SSOT** | `VERSION` hard-assign in script config block (`VERSION="2.6.0"`) |
+| **Self-install** | `inst_self_install` immediately after `inst_perform_install` in the file. Menu numbers: `requirement-shell-cli-default-interaction` |
 
 #### Normative acceptance behaviors (this project)
 
@@ -148,7 +161,8 @@ Root may write global install path; non-root uses user path. Do not assume root 
    - If remote is newer (or force policy allows reinstall) → set reinstall and call `inst_perform_install` with integrity + atomic replace.  
 3. **`self-uninstall`:** Resolve binary; confirm when interactive and force off; remove only that binary; clean PATH only if `~/.local/bin` empty (non-root); never delete unrelated trees.  
 4. **`about`:** Human diagnostics + JSON about object; no secrets; **no `CHECKSUM` name/value**.  
-5. **Shared install path:** Self-update **must not** introduce a parallel curl-to-final-path overwrite outside `inst_perform_install*`.
+5. **Shared install path:** Self-update **must not** introduce a parallel curl-to-final-path overwrite outside `inst_perform_install*`.  
+6. **`self-install`:** Copy path when `$0` is a readable file; download fallthrough otherwise; already-installed no-op without `--force`.
 
 #### Compliance notes (implementation status)
 
@@ -195,7 +209,9 @@ Root may write global install path; non-root uses user path. Do not assume root 
 7. Use raw user-facing `echo`/`printf` instead of the centralized output system.  
 8. Hard-code project secrets or private tokens into update URLs in the tree.  
 9. Require a dedicated system user solely for Type 0 CLI self-update without a specialized architecture requirement.  
-10. Invent a second update implementation path that bypasses `inst_perform_install*`.
+10. Invent a second update implementation path that bypasses `inst_perform_install*`.  
+11. Rewrite `inst_perform_install` in order to add `self-install`.  
+12. Make `self-install` run GitLab host setup.
 
 **Self-management is critical for long-term maintainability of one-command shell CLIs. Violating this rule is a critical regression.**
 
@@ -205,7 +221,7 @@ Root may write global install path; non-root uses user path. Do not assume root 
 
 Work claiming self-management support for gitlab-nginx is **not done** if any of the following fail:
 
-1. User-facing lifecycle commands exist and are routed (`version-check`, `self-update`, `self-uninstall`, `about`).  
+1. User-facing lifecycle commands exist and are routed (`version-check`, `self-update`, `self-uninstall`, `self-install`, `about`).
 2. Update path verifies integrity (pinned and/or companion digest policy) and uses atomic replace via install SSOT.  
 3. Downgrade is blocked without explicit force policy.  
 4. Uninstall does not over-delete and cleans PATH only when safe.  
@@ -234,17 +250,19 @@ Work claiming self-management support for gitlab-nginx is **not done** if any of
 
 When this program runs on Termux, Git Bash, Windows Command Prompt, or the same class: **admin privilege** and **dedicated system user privilege** are unused. Do not wrap `sudo`, do not wrap Linux `apt`/`dnf`, do not create dedicated system users, and do not recommend `sudo curl | sh`. Git Bash and Windows cmd must not invoke Termux `pkg`.
 
-**This requirement:** `version-check` / `self-update` / `self-uninstall` / `about` remain available as yourself. Global (`/usr/local/bin`) install is unused without root; user-local install is the path.
+**This requirement:** `version-check` / `self-update` / `self-uninstall` / `self-install` / `about` remain available as yourself. Global (`/usr/local/bin`) install is unused without root; user-local install is the path. Non-root `self-install` mode is `0700`.
 
 ## Design-time verification
 
 | TP family / ID | Suite | Status |
 |----------------|-------|--------|
 | **TP-LC-04…09** | `tests/test_install_lifecycle.sh` | have |
-| **TP-CLI-09** | `tests/test_cli.sh` | have |
+| **TP-CLI-09** | `tests/test_cli_surface.sh` | have |
+| **TP-SI-01…03** | `tests/test_self_install.sh` | have |
+| **TP-CLI-16** | `tests/test_cli_menu.sh` | have (rows 61–67; does not invoke install) |
 
 **Map:** `reviews/test-plan.md`.
 
-**Last Updated**: 2026-09-06  
+**Last Updated**: 2026-11-27  
 **Owner**: gitlab-nginx project maintainers  
 **Alignment**: Registry `docs/requirements/index.md`; CIAO Principles 1, 2, 3, 5, 10, 11, 14, 4, 20 (v2.10.2) (https://github.com/cloudgen/ciao); CIAO-Lite (https://github.com/cloudgen/ciao-lite).
